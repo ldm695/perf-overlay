@@ -13,6 +13,7 @@ public enum CaptureIssueKind
 }
 
 public sealed record CaptureExternalIssue(CaptureIssueKind Kind, string SessionName, string ServiceName, string Reason);
+public sealed record ManualCaptureRepairResult(int CleanedCollectors, CaptureExternalIssue? ExternalIssue, string? Error);
 
 public sealed class CaptureRecoveryModule : IDisposable
 {
@@ -75,6 +76,41 @@ public sealed class CaptureRecoveryModule : IDisposable
 
     public Task<int> RestartExternalServiceAsync(CaptureExternalIssue issue) =>
         ServiceRepairHelper.RequestRestartAsync(issue.ServiceName);
+
+    public async Task<ManualCaptureRepairResult> RunManualRepairAsync(CancellationToken cancellationToken = default)
+    {
+        await _monitorGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var cleaned = await Task.Run(CleanupOrphanedCollectors, cancellationToken).ConfigureAwait(false);
+            if (cleaned > 0)
+                PresentMonCaptureService.WriteDiagnostic($"Manual repair cleaned {cleaned} orphaned PerfOverlay collector/session resource(s).");
+
+            var externalIssue = await DetectKnownExternalIssueAsync(cancellationToken).ConfigureAwait(false);
+            if (externalIssue is not null)
+                return new ManualCaptureRepairResult(cleaned, externalIssue, null);
+
+            try
+            {
+                await Task.Run(_capture.Restart, cancellationToken).ConfigureAwait(false);
+                lock (_restarts)
+                {
+                    _restarts.Clear();
+                    _ignoredIssueKey = null;
+                    _exhaustionReported = false;
+                    _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
+                }
+                PresentMonCaptureService.WriteDiagnostic("Manual repair restarted the PerfOverlay PresentMon collector.");
+                return new ManualCaptureRepairResult(cleaned, null, null);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            {
+                PresentMonCaptureService.WriteDiagnostic($"Manual PresentMon repair failed: {ex.Message}");
+                return new ManualCaptureRepairResult(cleaned, null, ex.Message);
+            }
+        }
+        finally { _monitorGate.Release(); }
+    }
 
     private async Task MonitorAsync()
     {

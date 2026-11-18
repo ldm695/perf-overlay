@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -125,10 +126,35 @@ public partial class MainWindow : Window
                 ApplyTextColor();
             };
             _configuration.ExitRequested += Close;
+            _configuration.ManualCaptureRepairRequested += RunManualCaptureRepair;
             _configuration.Closed += (_, _) => _configuration = null;
         }
         _configuration.Show();
         _configuration.Activate();
+    }
+
+    private async void RunManualCaptureRepair()
+    {
+        if (_repairPromptOpen)
+            return;
+
+        try
+        {
+            var result = await _captureRecovery.RunManualRepairAsync();
+            if (result.ExternalIssue is not null)
+            {
+                PromptExternalCaptureRepair(result.ExternalIssue);
+                return;
+            }
+
+            ShowTrayError(result.Error is null
+                ? $"Capture repair finished. Cleaned {result.CleanedCollectors} orphaned collector(s); restarted PerfOverlay capture."
+                : $"Capture repair failed: {result.Error}");
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+        {
+            ShowTrayError($"Capture repair failed: {ex.Message}");
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

@@ -165,7 +165,8 @@
     <Grid x:Name="SettingsPages" Grid.Row="4" Margin="0,6,0,0">
      <StackPanel x:Name="MainPage" VerticalAlignment="Top">
       <Button Content="SHORTCUT SETTINGS  >" Height="48" Margin="0,0,0,10" Click="OpenHotkeysPage_Click"/>
-      <Button Content="OVERLAY DATA  >" Height="48" Click="OpenDataPage_Click"/>
+      <Button Content="OVERLAY DATA  >" Height="48" Margin="0,0,0,10" Click="OpenDataPage_Click"/>
+      <Button Content="REPAIR FPS CAPTURE" Height="48" Click="RepairCapture_Click"/>
      </StackPanel>
      <ScrollViewer x:Name="HotkeysPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="0,0,8,0">

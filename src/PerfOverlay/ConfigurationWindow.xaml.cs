@@ -14,6 +14,7 @@ public partial class ConfigurationWindow : Window
 {
     public event Action<OverlaySettings>? SettingsApplied;
     public event Action? ExitRequested;
+    public event Action? ManualCaptureRepairRequested;
 
     public ConfigurationWindow(OverlaySettings settings, IReadOnlyList<GpuAdapterMetrics>? gpus = null)
     {
@@ -101,6 +102,7 @@ public partial class ConfigurationWindow : Window
 
     private void OpenHotkeysPage_Click(object sender, RoutedEventArgs e) => ShowPage(HotkeysPage);
     private void OpenDataPage_Click(object sender, RoutedEventArgs e) => ShowPage(DataPage);
+    private void RepairCapture_Click(object sender, RoutedEventArgs e) => ManualCaptureRepairRequested?.Invoke();
     private void BackToMainPage_Click(object sender, RoutedEventArgs e) => ShowPage(MainPage);
 
     private void ShowPage(UIElement page)
