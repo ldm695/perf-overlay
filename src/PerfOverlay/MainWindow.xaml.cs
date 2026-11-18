@@ -143,16 +143,21 @@ public partial class MainWindow : Window
             var result = await _captureRecovery.RunManualRepairAsync();
             if (result.ExternalIssue is not null)
             {
+                _configuration?.SetCaptureRepairStatus("A KNOWN EXTERNAL SESSION ISSUE WAS FOUND. CONFIRM THE REPAIR PROMPT.");
                 PromptExternalCaptureRepair(result.ExternalIssue);
                 return;
             }
 
+            _configuration?.SetCaptureRepairStatus(result.Error is null
+                ? $"REPAIR COMPLETE. CLEANED {result.CleanedCollectors} STALE COLLECTOR(S); CAPTURE RESTARTED."
+                : $"REPAIR FAILED: {result.Error}");
             ShowTrayError(result.Error is null
                 ? $"Capture repair finished. Cleaned {result.CleanedCollectors} orphaned collector(s); restarted PerfOverlay capture."
                 : $"Capture repair failed: {result.Error}");
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
         {
+            _configuration?.SetCaptureRepairStatus($"REPAIR FAILED: {ex.Message}");
             ShowTrayError($"Capture repair failed: {ex.Message}");
         }
     }

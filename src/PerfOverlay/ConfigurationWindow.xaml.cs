@@ -16,6 +16,13 @@ public partial class ConfigurationWindow : Window
     public event Action? ExitRequested;
     public event Action? ManualCaptureRepairRequested;
 
+    public void SetCaptureRepairStatus(string text, bool isRunning = false)
+    {
+        RepairCaptureStatus.Text = text;
+        RepairCaptureButton.IsEnabled = !isRunning;
+        RepairCaptureButton.Content = isRunning ? "CHECKING FPS CAPTURE..." : "REPAIR FPS CAPTURE";
+    }
+
     public ConfigurationWindow(OverlaySettings settings, IReadOnlyList<GpuAdapterMetrics>? gpus = null)
     {
         InitializeComponent();
@@ -102,7 +109,11 @@ public partial class ConfigurationWindow : Window
 
     private void OpenHotkeysPage_Click(object sender, RoutedEventArgs e) => ShowPage(HotkeysPage);
     private void OpenDataPage_Click(object sender, RoutedEventArgs e) => ShowPage(DataPage);
-    private void RepairCapture_Click(object sender, RoutedEventArgs e) => ManualCaptureRepairRequested?.Invoke();
+    private void RepairCapture_Click(object sender, RoutedEventArgs e)
+    {
+        SetCaptureRepairStatus("CHECKING CAPTURE AND CLEANING STALE SESSIONS...", true);
+        ManualCaptureRepairRequested?.Invoke();
+    }
     private void BackToMainPage_Click(object sender, RoutedEventArgs e) => ShowPage(MainPage);
 
     private void ShowPage(UIElement page)
