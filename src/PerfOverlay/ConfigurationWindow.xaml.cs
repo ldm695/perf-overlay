@@ -111,7 +111,7 @@ public partial class ConfigurationWindow : Window
         HotkeysPage.Visibility = ReferenceEquals(page, HotkeysPage) ? Visibility.Visible : Visibility.Collapsed;
         DataPage.Visibility = ReferenceEquals(page, DataPage) ? Visibility.Visible : Visibility.Collapsed;
 
-        var targetHeight = ReferenceEquals(page, MainPage) ? 680 : 840;
+        var targetHeight = ReferenceEquals(page, MainPage) ? 740 : 840;
         if (Math.Abs(Height - targetHeight) < 0.1)
             return;
 
