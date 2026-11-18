@@ -116,7 +116,7 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                _settings = settings;
+                _settings = settings with { OverlayVisible = _settings.OverlayVisible };
                 _settings.Save();
                 ApplyLayout();
                 ApplyMetricVisibility();
@@ -157,6 +157,8 @@ public partial class MainWindow : Window
         UpdateLayout();
         ApplyPosition();
         ApplyTextColor();
+        if (!_settings.OverlayVisible)
+            Hide();
         _captureRecovery.Start();
         _hardware.Start();
         try { _capture.Start(); }
@@ -627,7 +629,10 @@ public partial class MainWindow : Window
 
     private void ToggleOverlay()
     {
-        if (Visibility == Visibility.Visible)
+        var show = Visibility != Visibility.Visible;
+        _settings = _settings with { OverlayVisible = show };
+        _settings.Save();
+        if (!show)
             Hide();
         else
         {
