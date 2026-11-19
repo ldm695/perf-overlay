@@ -56,7 +56,7 @@ public sealed class CaptureRecoveryModule : IDisposable
     {
         var cleanup = AutomaticRepairEnabled
             ? CleanupOrphanedCollectors()
-            : new OrphanCleanupResult(0, Array.Empty<string>(), false);
+            : new OrphanCleanupResult(0, Array.Empty<string>(), false, true);
         if (cleanup.Cleaned > 0)
         {
             var message = $"Removed {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s).";
@@ -123,6 +123,10 @@ public sealed class CaptureRecoveryModule : IDisposable
             if (externalIssue is not null)
                 return new ManualCaptureRepairResult(cleanup.Cleaned, externalIssue, null);
 
+            var inventoryWarning = cleanup.SessionInventoryAvailable
+                ? null
+                : "ETW session inventory failed; stale sessions could not be checked.";
+
             try
             {
                 await Task.Run(_capture.Restart, cancellationToken).ConfigureAwait(false);
@@ -134,7 +138,7 @@ public sealed class CaptureRecoveryModule : IDisposable
                     _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
                 }
                 PresentMonCaptureService.WriteDiagnostic("Manual repair restarted the PerfOverlay PresentMon collector.");
-                return new ManualCaptureRepairResult(cleanup.Cleaned, null, null);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, null, inventoryWarning);
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
             {
@@ -341,7 +345,16 @@ public sealed class CaptureRecoveryModule : IDisposable
                 try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
                 return null;
             }
-            return (await stdout.ConfigureAwait(false)) + Environment.NewLine + (await stderr.ConfigureAwait(false));
+            var output = await stdout.ConfigureAwait(false);
+            var error = await stderr.ConfigureAwait(false);
+            if (process.ExitCode != 0)
+            {
+                PresentMonCaptureService.WriteDiagnostic(
+                    $"ETW session inventory failed (logman exit {process.ExitCode}): {error.Trim()} {output.Trim()}".Trim());
+                return null;
+            }
+
+            return output + Environment.NewLine + error;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
@@ -411,7 +424,7 @@ public sealed class CaptureRecoveryModule : IDisposable
     private static DateTimeOffset? Max(DateTimeOffset? left, DateTimeOffset? right) =>
         left is null ? right : right is null ? left : left.Value > right.Value ? left : right;
 
-    private sealed record OrphanCleanupResult(int Cleaned, IReadOnlyList<string> UnstoppedSessions, bool RequiresElevation);
+    private sealed record OrphanCleanupResult(int Cleaned, IReadOnlyList<string> UnstoppedSessions, bool RequiresElevation, bool SessionInventoryAvailable);
 
     private static OrphanCleanupResult CleanupOrphanedCollectors()
     {
@@ -495,6 +508,10 @@ public sealed class CaptureRecoveryModule : IDisposable
                     PresentMonCaptureService.WriteDiagnostic($"Stopped orphaned PerfOverlay ETW session {sessionName}; parent PID {parentPid} is not running this application.");
                 }
             }
+            else
+            {
+                return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false);
+            }
 
             foreach (var row in processes)
                 row.Dispose();
@@ -502,8 +519,9 @@ public sealed class CaptureRecoveryModule : IDisposable
         catch (Exception ex) when (ex is ManagementException or COMException or InvalidOperationException or ArgumentException)
         {
             PresentMonCaptureService.WriteDiagnostic($"Orphaned collector scan failed: {ex.Message}");
+            return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false);
         }
-        return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation);
+        return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, true);
     }
 
     public void Dispose()
