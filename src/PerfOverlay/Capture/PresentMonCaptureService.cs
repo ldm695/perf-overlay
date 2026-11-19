@@ -179,7 +179,12 @@ public sealed class PresentMonCaptureService : IDisposable
     }
 
     internal static bool StopTraceSession(string sessionName)
+        => StopTraceSession(sessionName, out _, out _);
+
+    internal static bool StopTraceSession(string sessionName, out string? failureReason, out bool requiresElevation)
     {
+        failureReason = null;
+        requiresElevation = false;
         try
         {
             var startInfo = new ProcessStartInfo
@@ -195,13 +200,17 @@ public sealed class PresentMonCaptureService : IDisposable
             startInfo.ArgumentList.Add("-ets");
             using var stopper = Process.Start(startInfo);
             if (stopper is null)
+            {
+                failureReason = "Could not start logman.exe.";
                 return false;
+            }
 
             var stdout = stopper.StandardOutput.ReadToEndAsync();
             var stderr = stopper.StandardError.ReadToEndAsync();
             if (!stopper.WaitForExit(5000))
             {
                 try { stopper.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                failureReason = "Timed out while stopping the ETW session.";
                 WriteDiagnostic($"Timed out while stopping ETW session {sessionName}.");
                 return false;
             }
@@ -211,20 +220,29 @@ public sealed class PresentMonCaptureService : IDisposable
                 return true;
 
             var errorMessage = (stderr.GetAwaiter().GetResult() + stdout.GetAwaiter().GetResult()).Trim();
+            failureReason = string.IsNullOrWhiteSpace(errorMessage) ? $"logman.exe exited with code {stopper.ExitCode}." : errorMessage;
+            requiresElevation = stopper.ExitCode == 5 || IsAccessDenied(errorMessage);
             WriteDiagnostic($"Could not stop ETW session {sessionName}: {errorMessage}");
             return false;
         }
-        catch (InvalidOperationException)
+        catch (InvalidOperationException ex)
         {
+            failureReason = ex.Message;
             return false;
         }
         catch (System.ComponentModel.Win32Exception ex)
         {
+            failureReason = ex.Message;
+            requiresElevation = ex.NativeErrorCode is 5 or 740 || IsAccessDenied(ex.Message);
             WriteDiagnostic($"Could not stop ETW session {sessionName}: {ex.Message}");
             return false;
         }
-
     }
+
+    private static bool IsAccessDenied(string text) =>
+        text.Contains("access is denied", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("拒绝访问", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("需要管理员", StringComparison.OrdinalIgnoreCase);
 
     private void Process_OutputDataReceived(object sender, DataReceivedEventArgs e)
     {

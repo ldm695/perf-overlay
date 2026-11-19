@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     private OverlaySettings _settings = OverlaySettings.Load();
     private bool? _autoTextUsesWhite;
     private bool _repairPromptOpen;
+    private IReadOnlyList<string>? _pendingElevatedCleanupSessions;
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -57,8 +58,13 @@ public partial class MainWindow : Window
         public int Bottom;
     }
 
-    public MainWindow()
+    private readonly bool _retryCaptureRepairOnLoad;
+    private readonly bool _simulateElevationPrompt;
+
+    public MainWindow(bool retryCaptureRepairOnLoad = false, bool simulateElevationPrompt = false)
     {
+        _retryCaptureRepairOnLoad = retryCaptureRepairOnLoad;
+        _simulateElevationPrompt = simulateElevationPrompt;
         InitializeComponent();
         SizeChanged += (_, _) =>
         {
@@ -68,7 +74,8 @@ public partial class MainWindow : Window
         _captureRecovery = new CaptureRecoveryModule(_capture);
         _capture.FrameDataReceived += sample => _statistics.AddFrame(sample);
         _capture.CaptureFailed += ShowTrayError;
-        _captureRecovery.StartupCleanupOccurred += ShowTrayError;
+        _captureRecovery.StartupCleanupRequiresElevation += sessions =>
+            Dispatcher.BeginInvoke(new Action(() => _pendingElevatedCleanupSessions = sessions));
         _captureRecovery.AutomaticRecoveryOccurred += message => Dispatcher.BeginInvoke(new Action(() =>
         {
             _statistics.Reset();
@@ -131,6 +138,11 @@ public partial class MainWindow : Window
         }
         _configuration.Show();
         _configuration.Activate();
+        if (_pendingElevatedCleanupSessions is { Count: > 0 } pendingSessions)
+        {
+            _pendingElevatedCleanupSessions = null;
+            Dispatcher.BeginInvoke(new Action(() => PromptElevatedCaptureRepair(pendingSessions)), DispatcherPriority.Background);
+        }
     }
 
     private async void RunManualCaptureRepair()
@@ -141,24 +153,34 @@ public partial class MainWindow : Window
         try
         {
             var result = await _captureRecovery.RunManualRepairAsync();
+            if (result.UnstoppedSessions is { Count: > 0 })
+            {
+                _configuration?.SetCaptureRepairStatus("");
+                PromptElevatedCaptureRepair(result.UnstoppedSessions ?? Array.Empty<string>());
+                return;
+            }
             if (result.ExternalIssue is not null)
             {
-                _configuration?.SetCaptureRepairStatus("A KNOWN EXTERNAL SESSION ISSUE WAS FOUND. CONFIRM THE REPAIR PROMPT.");
+                _configuration?.SetCaptureRepairStatus("");
                 PromptExternalCaptureRepair(result.ExternalIssue);
                 return;
             }
 
-            _configuration?.SetCaptureRepairStatus(result.Error is null
-                ? $"REPAIR COMPLETE. CLEANED {result.CleanedCollectors} STALE COLLECTOR(S); CAPTURE RESTARTED."
-                : $"REPAIR FAILED: {result.Error}");
-            ShowTrayError(result.Error is null
-                ? $"Capture repair finished. Cleaned {result.CleanedCollectors} orphaned collector(s); restarted PerfOverlay capture."
-                : $"Capture repair failed: {result.Error}");
+            if (result.Error is null)
+            {
+                _configuration?.SetCaptureRepairStatus(
+                    $"REPAIR COMPLETE. CLEANED {result.CleanedCollectors} STALE COLLECTOR(S); CAPTURE RESTARTED.");
+            }
+            else
+            {
+                _configuration?.SetCaptureRepairStatus("");
+                ShowInAppNotice("CAPTURE REPAIR FAILED", $"Capture repair failed: {result.Error}");
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
         {
-            _configuration?.SetCaptureRepairStatus($"REPAIR FAILED: {ex.Message}");
-            ShowTrayError($"Capture repair failed: {ex.Message}");
+            _configuration?.SetCaptureRepairStatus("");
+            ShowInAppNotice("CAPTURE REPAIR FAILED", ex.Message);
         }
     }
 
@@ -195,6 +217,88 @@ public partial class MainWindow : Window
         try { _capture.Start(); }
         catch (Exception ex) { ShowTrayError(ex.Message); }
         _timer.Start();
+        if (_retryCaptureRepairOnLoad)
+            Dispatcher.BeginInvoke(new Action(RunManualCaptureRepair), DispatcherPriority.ApplicationIdle);
+        if (_simulateElevationPrompt)
+            _pendingElevatedCleanupSessions = ["PerfOverlay-TEST-ETW-SESSION"];
+    }
+
+    private void PromptElevatedCaptureRepair(IReadOnlyList<string> sessions)
+    {
+        if (_repairPromptOpen)
+            return;
+
+        _repairPromptOpen = true;
+        if (ServiceRepairHelper.IsAdministrator())
+        {
+            var elevatedMessage = "PerfOverlay is already running as administrator, but Windows still refused to stop an orphaned ETW session. " +
+                                  "Restart Windows or inspect capture.log for details. Sessions: " + string.Join(", ", sessions);
+            _configuration?.SetCaptureRepairStatus("");
+            ShowInAppNotice("CAPTURE REPAIR FAILED", elevatedMessage);
+            _repairPromptOpen = false;
+            return;
+        }
+
+        var message = "PerfOverlay could not stop an orphaned ETW session. Retry the cleanup after restarting as administrator?\n\n" +
+                      string.Join("\n", sessions);
+        var dialog = new ConfirmationWindow("ADMINISTRATOR REQUIRED", message)
+        {
+            Width = 440,
+            Height = 220,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        var confirmed = ShowRecoveryDialog(dialog) == true;
+        _repairPromptOpen = false;
+        if (!confirmed)
+        {
+            _configuration?.SetCaptureRepairStatus(
+                "ETW CLEANUP NOT COMPLETED. ADMINISTRATOR PERMISSION WAS DECLINED.",
+                isError: true);
+            return;
+        }
+
+        var error = ServiceRepairHelper.RequestElevatedCaptureRepair(Environment.ProcessId);
+        if (error == 0)
+        {
+            _configuration?.Close();
+            Close();
+            return;
+        }
+
+        var detail = error == 1223 ? "Administrator permission was cancelled." : $"Windows error {error}.";
+        _configuration?.SetCaptureRepairStatus("");
+        ShowInAppNotice("ADMINISTRATOR RESTART FAILED", $"Could not restart PerfOverlay as administrator. {detail}");
+    }
+
+    private void ShowInAppNotice(string title, string message)
+    {
+        var notice = new ConfirmationWindow(title, message, noticeOnly: true)
+        {
+            Width = 380,
+            Height = 180,
+        };
+        ShowRecoveryDialog(notice);
+    }
+
+    private bool? ShowRecoveryDialog(ConfirmationWindow dialog)
+    {
+        var configuration = _configuration is { IsVisible: true } visibleConfiguration
+            ? visibleConfiguration
+            : null;
+        if (configuration is not null)
+        {
+            configuration.SetModalShadeVisible(true);
+            dialog.Owner = configuration;
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            dialog.Owner = this;
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+
+        try { return dialog.ShowDialog(); }
+        finally { configuration?.SetModalShadeVisible(false); }
     }
 
     private bool TryApplyHotKeys(string configurationShortcut, string overlayShortcut, out string errorMessage)
@@ -267,7 +371,7 @@ public partial class MainWindow : Window
             Height = 270,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
-        var confirmed = dialog.ShowDialog() == true;
+        var confirmed = ShowRecoveryDialog(dialog) == true;
         if (!confirmed)
         {
             _captureRecovery.ResolveExternalIssue(issue, false, "The user declined the external service repair.");
@@ -291,12 +395,12 @@ public partial class MainWindow : Window
             else if (result == 1223)
             {
                 _captureRecovery.ResolveExternalIssue(issue, false, "The administrator permission request was cancelled.");
-                ShowTrayError("Administrator permission was cancelled. PerfOverlay will retry its own capture session.");
+                ShowInAppNotice("ADMINISTRATOR PERMISSION CANCELLED", "The service repair was cancelled. PerfOverlay will continue trying its own capture session.");
             }
             else
             {
                 _captureRecovery.ResolveExternalIssue(issue, false, $"Service repair returned Windows error {result}.");
-                ShowTrayError($"Could not restart {issue.ServiceName} (Windows error {result}). PerfOverlay will retry its own capture session.");
+                ShowInAppNotice("SERVICE REPAIR FAILED", $"Could not restart {issue.ServiceName} (Windows error {result}). PerfOverlay will continue trying its own capture session.");
             }
         }
         finally

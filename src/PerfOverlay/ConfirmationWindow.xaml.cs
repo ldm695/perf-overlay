@@ -7,11 +7,17 @@ public partial class ConfirmationWindow : Window
 {
     public bool Confirmed { get; private set; }
 
-    public ConfirmationWindow(string title, string message)
+    public ConfirmationWindow(string title, string message, bool noticeOnly = false)
     {
         InitializeComponent();
         TitleText.Text = title;
         MessageText.Text = message;
+        if (noticeOnly)
+        {
+            YesButton.Content = "OK";
+            NoButton.Visibility = Visibility.Collapsed;
+            YesButton.Margin = new Thickness(0);
+        }
     }
 
     private void Yes_Click(object sender, RoutedEventArgs e)

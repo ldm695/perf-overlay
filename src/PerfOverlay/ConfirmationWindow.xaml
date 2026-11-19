@@ -9,8 +9,8 @@
    </Grid>
    <TextBlock x:Name="MessageText" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Margin="18,8" FontSize="16"/>
    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-    <Button Content="YES" Width="120" Height="38" Margin="0,0,12,0" Click="Yes_Click" FontSize="15" Background="#D5D0C3" Foreground="#172124" BorderBrush="#172124" BorderThickness="2"/>
-    <Button Content="NO" Width="120" Height="38" Click="No_Click" FontSize="15" Background="#D5D0C3" Foreground="#172124" BorderBrush="#172124" BorderThickness="2"/>
+    <Button x:Name="YesButton" Content="YES" Width="120" Height="38" Margin="0,0,12,0" Click="Yes_Click" FontSize="15" Background="#D5D0C3" Foreground="#172124" BorderBrush="#172124" BorderThickness="2"/>
+    <Button x:Name="NoButton" Content="NO" Width="120" Height="38" Click="No_Click" FontSize="15" Background="#D5D0C3" Foreground="#172124" BorderBrush="#172124" BorderThickness="2"/>
    </StackPanel>
   </Grid>
  </Border>

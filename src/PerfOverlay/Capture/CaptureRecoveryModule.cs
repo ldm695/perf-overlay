@@ -13,7 +13,12 @@ public enum CaptureIssueKind
 }
 
 public sealed record CaptureExternalIssue(CaptureIssueKind Kind, string SessionName, string ServiceName, string Reason);
-public sealed record ManualCaptureRepairResult(int CleanedCollectors, CaptureExternalIssue? ExternalIssue, string? Error);
+public sealed record ManualCaptureRepairResult(
+    int CleanedCollectors,
+    CaptureExternalIssue? ExternalIssue,
+    string? Error,
+    IReadOnlyList<string>? UnstoppedSessions = null,
+    bool RequiresElevation = false);
 
 public sealed class CaptureRecoveryModule : IDisposable
 {
@@ -35,19 +40,24 @@ public sealed class CaptureRecoveryModule : IDisposable
 
     public event Action<string>? AutomaticRecoveryOccurred;
     public event Action<string>? RecoveryExhausted;
-    public event Action<string>? StartupCleanupOccurred;
+    public event Action<IReadOnlyList<string>>? StartupCleanupRequiresElevation;
     public event Action<CaptureExternalIssue>? ExternalIssueDetected;
 
     public CaptureRecoveryModule(PresentMonCaptureService capture) => _capture = capture;
 
     public void Start()
     {
-        var cleaned = CleanupOrphanedCollectors();
-        if (cleaned > 0)
+        var cleanup = CleanupOrphanedCollectors();
+        if (cleanup.Cleaned > 0)
         {
-            var message = $"Removed {cleaned} orphaned PerfOverlay collector/session resource(s).";
+            var message = $"Removed {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s).";
             PresentMonCaptureService.WriteDiagnostic(message);
-            StartupCleanupOccurred?.Invoke(message);
+        }
+        if (cleanup.RequiresElevation)
+        {
+            PresentMonCaptureService.WriteDiagnostic(
+                $"Startup cleanup could not stop elevated ETW session(s): {string.Join(", ", cleanup.UnstoppedSessions)}");
+            StartupCleanupRequiresElevation?.Invoke(cleanup.UnstoppedSessions);
         }
 
         _monitorTask ??= Task.Run(MonitorAsync);
@@ -82,13 +92,27 @@ public sealed class CaptureRecoveryModule : IDisposable
         await _monitorGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var cleaned = await Task.Run(CleanupOrphanedCollectors, cancellationToken).ConfigureAwait(false);
-            if (cleaned > 0)
-                PresentMonCaptureService.WriteDiagnostic($"Manual repair cleaned {cleaned} orphaned PerfOverlay collector/session resource(s).");
+            var cleanup = await Task.Run(CleanupOrphanedCollectors, cancellationToken).ConfigureAwait(false);
+            if (cleanup.Cleaned > 0)
+                PresentMonCaptureService.WriteDiagnostic($"Manual repair cleaned {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s).");
+            if (cleanup.UnstoppedSessions.Count > 0)
+            {
+                var reason = string.Join(", ", cleanup.UnstoppedSessions);
+                var error = cleanup.RequiresElevation
+                    ? "Windows denied permission to stop one or more orphaned ETW sessions."
+                    : "Could not stop one or more orphaned ETW sessions.";
+                PresentMonCaptureService.WriteDiagnostic($"Manual orphan cleanup incomplete: {error} Sessions: {reason}");
+                return new ManualCaptureRepairResult(
+                    cleanup.Cleaned,
+                    null,
+                    error,
+                    cleanup.UnstoppedSessions,
+                    cleanup.RequiresElevation);
+            }
 
             var externalIssue = await DetectKnownExternalIssueAsync(cancellationToken).ConfigureAwait(false);
             if (externalIssue is not null)
-                return new ManualCaptureRepairResult(cleaned, externalIssue, null);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, externalIssue, null);
 
             try
             {
@@ -101,12 +125,12 @@ public sealed class CaptureRecoveryModule : IDisposable
                     _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
                 }
                 PresentMonCaptureService.WriteDiagnostic("Manual repair restarted the PerfOverlay PresentMon collector.");
-                return new ManualCaptureRepairResult(cleaned, null, null);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, null, null);
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
             {
                 PresentMonCaptureService.WriteDiagnostic($"Manual PresentMon repair failed: {ex.Message}");
-                return new ManualCaptureRepairResult(cleaned, null, ex.Message);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, null, ex.Message);
             }
         }
         finally { _monitorGate.Release(); }
@@ -185,6 +209,23 @@ public sealed class CaptureRecoveryModule : IDisposable
                     ExternalIssueDetected?.Invoke(issue);
                     return;
                 }
+            }
+
+            var cleanup = await Task.Run(CleanupOrphanedCollectors, cancellationToken).ConfigureAwait(false);
+            if (cleanup.Cleaned > 0)
+                PresentMonCaptureService.WriteDiagnostic(
+                    $"Health recovery cleaned {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s)." );
+            if (cleanup.UnstoppedSessions.Count > 0)
+            {
+                PresentMonCaptureService.WriteDiagnostic(
+                    $"Health recovery could not stop orphaned ETW session(s): {string.Join(", ", cleanup.UnstoppedSessions)}; " +
+                    (cleanup.RequiresElevation ? "administrator permission is required." : "see the preceding cleanup errors."));
+                if (cleanup.UnstoppedSessions.Count > 0)
+                    StartupCleanupRequiresElevation?.Invoke(cleanup.UnstoppedSessions);
+
+                lock (_restarts)
+                    _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
+                return;
             }
 
             if (!CanRestart(now))
@@ -359,11 +400,15 @@ public sealed class CaptureRecoveryModule : IDisposable
     private static DateTimeOffset? Max(DateTimeOffset? left, DateTimeOffset? right) =>
         left is null ? right : right is null ? left : left.Value > right.Value ? left : right;
 
-    private static int CleanupOrphanedCollectors()
+    private sealed record OrphanCleanupResult(int Cleaned, IReadOnlyList<string> UnstoppedSessions, bool RequiresElevation);
+
+    private static OrphanCleanupResult CleanupOrphanedCollectors()
     {
         var executable = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "tools", "PresentMon.exe"));
         var applicationPath = Environment.ProcessPath;
         var killed = 0;
+        var unstoppedSessions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var requiresElevation = false;
         try
         {
             using var searcher = new ManagementObjectSearcher(
@@ -394,7 +439,12 @@ public sealed class CaptureRecoveryModule : IDisposable
 
                 var sessionName = $"PerfOverlay-{sessionParentPid}-{match.Groups["guid"].Value}";
                 var processId = Convert.ToInt32(row["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                PresentMonCaptureService.StopTraceSession(sessionName);
+                if (!PresentMonCaptureService.StopTraceSession(sessionName, out var stopError, out var needsElevation))
+                {
+                    unstoppedSessions.Add(sessionName);
+                    requiresElevation |= needsElevation;
+                    PresentMonCaptureService.WriteDiagnostic($"Orphan ETW stop failed for {sessionName}: {stopError}");
+                }
                 try
                 {
                     using var orphan = Process.GetProcessById(processId);
@@ -422,8 +472,13 @@ public sealed class CaptureRecoveryModule : IDisposable
                         continue;
 
                     var sessionName = $"PerfOverlay-{parentPid}-{match.Groups["guid"].Value}";
-                    if (!PresentMonCaptureService.StopTraceSession(sessionName))
+                    if (!PresentMonCaptureService.StopTraceSession(sessionName, out var stopError, out var needsElevation))
+                    {
+                        unstoppedSessions.Add(sessionName);
+                        requiresElevation |= needsElevation;
+                        PresentMonCaptureService.WriteDiagnostic($"Orphan ETW stop failed for {sessionName}: {stopError}");
                         continue;
+                    }
 
                     killed++;
                     PresentMonCaptureService.WriteDiagnostic($"Stopped orphaned PerfOverlay ETW session {sessionName}; parent PID {parentPid} is not running this application.");
@@ -437,7 +492,7 @@ public sealed class CaptureRecoveryModule : IDisposable
         {
             PresentMonCaptureService.WriteDiagnostic($"Orphaned collector scan failed: {ex.Message}");
         }
-        return killed;
+        return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation);
     }
 
     public void Dispose()
