@@ -134,6 +134,8 @@ public partial class MainWindow : Window
             };
             _configuration.ExitRequested += Close;
             _configuration.ManualCaptureRepairRequested += RunManualCaptureRepair;
+            _configuration.OverlayVisibilityChanged += SetOverlayVisible;
+            _configuration.AutomaticRepairChanged += SetAutomaticRepairEnabled;
             _configuration.Closed += (_, _) => _configuration = null;
         }
         _configuration.Show();
@@ -212,6 +214,7 @@ public partial class MainWindow : Window
         ApplyTextColor();
         if (!_settings.OverlayVisible)
             Hide();
+        _captureRecovery.AutomaticRepairEnabled = _settings.AutomaticRepairEnabled;
         _captureRecovery.Start();
         _hardware.Start();
         try { _capture.Start(); }
@@ -764,9 +767,14 @@ public partial class MainWindow : Window
 
     private void ToggleOverlay()
     {
-        var show = Visibility != Visibility.Visible;
+        SetOverlayVisible(Visibility != Visibility.Visible);
+    }
+
+    private void SetOverlayVisible(bool show)
+    {
         _settings = _settings with { OverlayVisible = show };
         _settings.Save();
+        _configuration?.SetOverlayVisibility(show);
         if (!show)
             Hide();
         else
@@ -774,6 +782,13 @@ public partial class MainWindow : Window
             Show();
             Topmost = true;
         }
+    }
+
+    private void SetAutomaticRepairEnabled(bool enabled)
+    {
+        _settings = _settings with { AutomaticRepairEnabled = enabled };
+        _settings.Save();
+        _captureRecovery.AutomaticRepairEnabled = enabled;
     }
 
     private void ApplyPosition()

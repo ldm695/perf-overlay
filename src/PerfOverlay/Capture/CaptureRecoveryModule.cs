@@ -37,6 +37,13 @@ public sealed class CaptureRecoveryModule : IDisposable
     private string? _ignoredIssueKey;
     private bool _exhaustionReported;
     private DateTimeOffset _nextRestartAllowedAt;
+    private volatile bool _automaticRepairEnabled = true;
+
+    public bool AutomaticRepairEnabled
+    {
+        get => _automaticRepairEnabled;
+        set => _automaticRepairEnabled = value;
+    }
 
     public event Action<string>? AutomaticRecoveryOccurred;
     public event Action<string>? RecoveryExhausted;
@@ -47,7 +54,9 @@ public sealed class CaptureRecoveryModule : IDisposable
 
     public void Start()
     {
-        var cleanup = CleanupOrphanedCollectors();
+        var cleanup = AutomaticRepairEnabled
+            ? CleanupOrphanedCollectors()
+            : new OrphanCleanupResult(0, Array.Empty<string>(), false);
         if (cleanup.Cleaned > 0)
         {
             var message = $"Removed {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s).";
@@ -149,6 +158,8 @@ public sealed class CaptureRecoveryModule : IDisposable
 
     private async Task CheckCaptureHealthAsync(CancellationToken cancellationToken)
     {
+        if (!AutomaticRepairEnabled)
+            return;
         if (!await _monitorGate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
             return;
 

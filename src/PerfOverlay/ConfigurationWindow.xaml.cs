@@ -22,6 +22,8 @@ public partial class ConfigurationWindow : Window
     public event Action<OverlaySettings>? AuxiliarySettingsSaved;
     public event Action? ExitRequested;
     public event Action? ManualCaptureRepairRequested;
+    public event Action<bool>? OverlayVisibilityChanged;
+    public event Action<bool>? AutomaticRepairChanged;
 
     public void SetCaptureRepairStatus(string text, bool isRunning = false, bool isError = false)
     {
@@ -36,6 +38,12 @@ public partial class ConfigurationWindow : Window
 
     public void SetModalShadeVisible(bool visible) =>
         ModalShade.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    public void SetOverlayVisibility(bool visible)
+    {
+        OverlayVisibilityToggle.IsChecked = visible;
+        OverlayVisibilityState.Text = visible ? "ON" : "OFF";
+    }
 
     public ConfigurationWindow(OverlaySettings settings, IReadOnlyList<GpuAdapterMetrics>? gpus = null)
         : this(settings, gpus, null)
@@ -105,6 +113,9 @@ public partial class ConfigurationWindow : Window
         ShowCpuToggle.IsChecked = settings.ShowCpu;
         ShowMemoryToggle.IsChecked = settings.ShowMemory;
         ShowLatencyToggle.IsChecked = settings.ShowLatency;
+        OverlayVisibilityToggle.IsChecked = settings.OverlayVisible;
+        AutomaticRepairToggle.IsChecked = settings.AutomaticRepairEnabled;
+        OverlayVisibilityState.Text = settings.OverlayVisible ? "ON" : "OFF";
     }
 
     public void UpdateGpuAdapters(IReadOnlyList<GpuAdapterMetrics>? gpus)
@@ -231,6 +242,17 @@ public partial class ConfigurationWindow : Window
         SetCaptureRepairStatus("CHECKING CAPTURE AND CLEANING STALE SESSIONS...", true);
         ManualCaptureRepairRequested?.Invoke();
     }
+
+    private void OverlayVisibilityToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        var visible = OverlayVisibilityToggle.IsChecked == true;
+        OverlayVisibilityState.Text = visible ? "ON" : "OFF";
+        OverlayVisibilityChanged?.Invoke(visible);
+    }
+
+    private void AutomaticRepairToggle_Changed(object sender, RoutedEventArgs e) =>
+        AutomaticRepairChanged?.Invoke(AutomaticRepairToggle.IsChecked == true);
+
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
         if (MonitorSelector.SelectedItem is not MonitorOption monitor ||

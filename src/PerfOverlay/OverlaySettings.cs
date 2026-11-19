@@ -16,6 +16,7 @@ public sealed record OverlaySettings
     public string ConfigurationHotKey { get; init; } = "CTRL+ALT+F4";
     public string OverlayHotKey { get; init; } = "CTRL+SHIFT+F4";
     public bool OverlayVisible { get; init; } = true;
+    public bool AutomaticRepairEnabled { get; init; } = true;
     public bool ShowFps { get; init; } = true;
     public bool ShowBaseFps { get; init; } = true;
     public bool ShowOnePercentLow { get; init; } = true;
