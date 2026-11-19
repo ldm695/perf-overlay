@@ -20,6 +20,8 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 
 ## Release checklist
 
+- [x] Version 1.1.2 reports ETW session inventory query failures as repair failures instead of treating an unavailable inventory as empty.
+
 - [x] Keep only production capture and metrics code in the app; remove unused ETW prototypes, probes, and debug-only frame exports.
 - [x] Keep the solution buildable, including the frame-statistics test project. The solution was compiled; the test suite was not run.
 - [x] Publish a self-contained `win-x64` package with PresentMon, a user README, and all license notices.
