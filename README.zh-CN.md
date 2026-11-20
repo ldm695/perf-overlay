@@ -28,7 +28,7 @@ PresentMon 位于 `tools\PresentMon.exe`，其许可证和第三方声明位于 
 
 ## 构建与发布
 
-当前版本：**1.1.2**。
+当前版本：**1.1.3**。
 
 ```powershell
 dotnet restore PerfOverlay.sln

@@ -20,6 +20,7 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 
 ## Release checklist
 
+- [x] Version 1.1.3 identifies orphaned PerfOverlay ETW sessions by their invariant session-name format, independent of the localized type/status columns returned by `logman`.
 - [x] Version 1.1.2 reports ETW session inventory query failures as repair failures instead of treating an unavailable inventory as empty.
 
 - [x] Keep only production capture and metrics code in the app; remove unused ETW prototypes, probes, and debug-only frame exports.

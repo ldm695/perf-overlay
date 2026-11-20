@@ -18,7 +18,8 @@ public sealed class CaptureRecoveryModule : IDisposable
         "--session_name\\s+\\\"?PerfOverlay-(?<parent>\\d+)-(?<guid>[0-9a-f]{32})\\\"?",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex OrphanSessionNamePattern = new(
-        "^\\s*PerfOverlay-(?<parent>\\d+)-(?<guid>[0-9a-f]{32})\\s+Trace\\b",
+        // Match only the invariant session name; logman localizes the following type/status columns.
+        "^\\s*PerfOverlay-(?<parent>\\d+)-(?<guid>[0-9a-f]{32})(?=\\s|$)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private readonly PresentMonCaptureService _capture;
     private readonly CancellationTokenSource _cancellation = new();

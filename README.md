@@ -26,7 +26,7 @@ PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-part
 
 ## Build and publish
 
-Current release: **1.1.2**.
+Current release: **1.1.3**.
 
 ```powershell
 dotnet restore PerfOverlay.sln
