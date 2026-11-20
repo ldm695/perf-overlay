@@ -82,7 +82,6 @@ public partial class MainWindow : Window
             ShowTrayError(message);
         }));
         _captureRecovery.RecoveryExhausted += ShowTrayError;
-        _captureRecovery.ExternalIssueDetected += issue => Dispatcher.BeginInvoke(new Action(() => PromptExternalCaptureRepair(issue)));
         _hardware.MetricsUpdated += metrics => Dispatcher.BeginInvoke(new Action(() =>
         {
             _hardwareSnapshot = metrics;
@@ -161,12 +160,6 @@ public partial class MainWindow : Window
                 PromptElevatedCaptureRepair(result.UnstoppedSessions ?? Array.Empty<string>());
                 return;
             }
-            if (result.ExternalIssue is not null)
-            {
-                _configuration?.SetCaptureRepairStatus("");
-                PromptExternalCaptureRepair(result.ExternalIssue);
-                return;
-            }
 
             if (result.Error is null)
             {
@@ -232,7 +225,7 @@ public partial class MainWindow : Window
             return;
 
         _repairPromptOpen = true;
-        if (ServiceRepairHelper.IsAdministrator())
+        if (CaptureRepairHelper.IsAdministrator())
         {
             var elevatedMessage = "PerfOverlay is already running as administrator, but Windows still refused to stop an orphaned ETW session. " +
                                   "Restart Windows or inspect capture.log for details. Sessions: " + string.Join(", ", sessions);
@@ -260,7 +253,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        var error = ServiceRepairHelper.RequestElevatedCaptureRepair(Environment.ProcessId);
+        var error = CaptureRepairHelper.RequestElevatedCaptureRepair(Environment.ProcessId);
         if (error == 0)
         {
             _configuration?.Close();
@@ -353,63 +346,6 @@ public partial class MainWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(() =>
             _trayIcon?.ShowBalloonTip(5000, "PerfOverlay", message, System.Windows.Forms.ToolTipIcon.Error)));
-    }
-
-    private void PromptExternalCaptureRepair(CaptureExternalIssue issue)
-    {
-        if (_repairPromptOpen)
-            return;
-
-        _repairPromptOpen = true;
-        var message = issue.Kind switch
-        {
-            CaptureIssueKind.IntelDcaPmon =>
-                $"FPS capture is stalled. A known Intel DCA_PMON ETW session is active.\n\n{issue.Reason}\n\nRestart Intel telemetry now? This requires administrator permission.",
-            _ =>
-                $"FPS capture is stalled. A stale NVIDIA FrameView ETW session is active.\n\n{issue.Reason}\n\nRestart FrameView now? This requires administrator permission."
-        };
-        var dialog = new ConfirmationWindow("CAPTURE RECOVERY", message)
-        {
-            Width = 520,
-            Height = 270,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen
-        };
-        var confirmed = ShowRecoveryDialog(dialog) == true;
-        if (!confirmed)
-        {
-            _captureRecovery.ResolveExternalIssue(issue, false, "The user declined the external service repair.");
-            _repairPromptOpen = false;
-            return;
-        }
-
-        _ = RepairExternalCaptureAsync(issue);
-    }
-
-    private async Task RepairExternalCaptureAsync(CaptureExternalIssue issue)
-    {
-        try
-        {
-            var result = await _captureRecovery.RestartExternalServiceAsync(issue);
-            if (result == 0)
-            {
-                _captureRecovery.ResolveExternalIssue(issue, true, $"Restarted service {issue.ServiceName}.");
-                ShowTrayError($"Restarted {issue.ServiceName}; FPS capture will reconnect.");
-            }
-            else if (result == 1223)
-            {
-                _captureRecovery.ResolveExternalIssue(issue, false, "The administrator permission request was cancelled.");
-                ShowInAppNotice("ADMINISTRATOR PERMISSION CANCELLED", "The service repair was cancelled. PerfOverlay will continue trying its own capture session.");
-            }
-            else
-            {
-                _captureRecovery.ResolveExternalIssue(issue, false, $"Service repair returned Windows error {result}.");
-                ShowInAppNotice("SERVICE REPAIR FAILED", $"Could not restart {issue.ServiceName} (Windows error {result}). PerfOverlay will continue trying its own capture session.");
-            }
-        }
-        finally
-        {
-            _repairPromptOpen = false;
-        }
     }
 
     private void OnTick(object? sender, EventArgs e)

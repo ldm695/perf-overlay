@@ -16,7 +16,7 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 - PC latency is the recent one-second average of `MsPCLatency`. It is distinct from render latency and remains N/A when unavailable.
 - CPU, GPU, and physical memory estimates come from Windows system counters and APIs.
 - Capture recovery cleans up orphaned PerfOverlay-owned PresentMon processes/ETW sessions on startup, then watches collector health. It limits automatic collector restarts to three per five minutes with a 30-second cooldown and avoids interpreting a foreground process that has never produced frame records as a capture failure.
-- Known Intel `DCA_PMON` and NVIDIA `FrameViewService` session failures are detected from ETW session inventory. The app requests confirmation before restarting the associated service and then uses Windows UAC; it does not call NVIDIA APIs.
+- Capture recovery is limited to PerfOverlay-owned PresentMon processes and `PerfOverlay-*` ETW sessions. External telemetry services and collectors are outside the app's repair scope.
 
 ## Release checklist
 

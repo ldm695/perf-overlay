@@ -6,16 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace PerfOverlay.Capture;
 
-public enum CaptureIssueKind
-{
-    IntelDcaPmon,
-    NvidiaFrameView
-}
-
-public sealed record CaptureExternalIssue(CaptureIssueKind Kind, string SessionName, string ServiceName, string Reason);
 public sealed record ManualCaptureRepairResult(
     int CleanedCollectors,
-    CaptureExternalIssue? ExternalIssue,
     string? Error,
     IReadOnlyList<string>? UnstoppedSessions = null,
     bool RequiresElevation = false);
@@ -33,8 +25,6 @@ public sealed class CaptureRecoveryModule : IDisposable
     private readonly Queue<DateTimeOffset> _restarts = new();
     private readonly SemaphoreSlim _monitorGate = new(1, 1);
     private Task? _monitorTask;
-    private CaptureExternalIssue? _pendingExternalIssue;
-    private string? _ignoredIssueKey;
     private bool _exhaustionReported;
     private DateTimeOffset _nextRestartAllowedAt;
     private volatile bool _automaticRepairEnabled = true;
@@ -48,7 +38,6 @@ public sealed class CaptureRecoveryModule : IDisposable
     public event Action<string>? AutomaticRecoveryOccurred;
     public event Action<string>? RecoveryExhausted;
     public event Action<IReadOnlyList<string>>? StartupCleanupRequiresElevation;
-    public event Action<CaptureExternalIssue>? ExternalIssueDetected;
 
     public CaptureRecoveryModule(PresentMonCaptureService capture) => _capture = capture;
 
@@ -72,30 +61,6 @@ public sealed class CaptureRecoveryModule : IDisposable
         _monitorTask ??= Task.Run(MonitorAsync);
     }
 
-    public void ResolveExternalIssue(CaptureExternalIssue issue, bool externalRepairSucceeded, string resultMessage)
-    {
-        lock (_restarts)
-        {
-            if (_pendingExternalIssue != issue)
-                return;
-
-            _pendingExternalIssue = null;
-            if (!externalRepairSucceeded)
-                _ignoredIssueKey = GetIssueKey(issue);
-            else
-            {
-                _ignoredIssueKey = null;
-                _restarts.Clear();
-                _exhaustionReported = false;
-            }
-        }
-
-        PresentMonCaptureService.WriteDiagnostic($"External capture repair: {resultMessage}");
-    }
-
-    public Task<int> RestartExternalServiceAsync(CaptureExternalIssue issue) =>
-        ServiceRepairHelper.RequestRestartAsync(issue.ServiceName);
-
     public async Task<ManualCaptureRepairResult> RunManualRepairAsync(CancellationToken cancellationToken = default)
     {
         await _monitorGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -113,15 +78,10 @@ public sealed class CaptureRecoveryModule : IDisposable
                 PresentMonCaptureService.WriteDiagnostic($"Manual orphan cleanup incomplete: {error} Sessions: {reason}");
                 return new ManualCaptureRepairResult(
                     cleanup.Cleaned,
-                    null,
                     error,
                     cleanup.UnstoppedSessions,
                     cleanup.RequiresElevation);
             }
-
-            var externalIssue = await DetectKnownExternalIssueAsync(cancellationToken).ConfigureAwait(false);
-            if (externalIssue is not null)
-                return new ManualCaptureRepairResult(cleanup.Cleaned, externalIssue, null);
 
             var inventoryWarning = cleanup.SessionInventoryAvailable
                 ? null
@@ -133,17 +93,16 @@ public sealed class CaptureRecoveryModule : IDisposable
                 lock (_restarts)
                 {
                     _restarts.Clear();
-                    _ignoredIssueKey = null;
                     _exhaustionReported = false;
                     _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
                 }
                 PresentMonCaptureService.WriteDiagnostic("Manual repair restarted the PerfOverlay PresentMon collector.");
-                return new ManualCaptureRepairResult(cleanup.Cleaned, null, inventoryWarning);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, inventoryWarning);
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
             {
                 PresentMonCaptureService.WriteDiagnostic($"Manual PresentMon repair failed: {ex.Message}");
-                return new ManualCaptureRepairResult(cleanup.Cleaned, null, ex.Message);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, ex.Message);
             }
         }
         finally { _monitorGate.Release(); }
@@ -173,10 +132,6 @@ public sealed class CaptureRecoveryModule : IDisposable
             if (targetPid <= 0)
                 return;
 
-            lock (_restarts)
-                if (_pendingExternalIssue is not null)
-                    return;
-
             var now = DateTimeOffset.UtcNow;
             var lastFrameAt = _capture.LastTargetFrameAt;
             var lastFailure = _capture.LastFailure;
@@ -189,7 +144,6 @@ public sealed class CaptureRecoveryModule : IDisposable
                 lock (_restarts)
                 {
                     _restarts.Clear();
-                    _ignoredIssueKey = null;
                     _exhaustionReported = false;
                     _nextRestartAllowedAt = DateTimeOffset.MinValue;
                 }
@@ -206,25 +160,6 @@ public sealed class CaptureRecoveryModule : IDisposable
             lock (_restarts)
                 if (now < _nextRestartAllowedAt)
                     return;
-
-            var issue = await DetectKnownExternalIssueAsync(cancellationToken).ConfigureAwait(false);
-            if (issue is not null)
-            {
-                var issueKey = GetIssueKey(issue);
-                lock (_restarts)
-                {
-                    if (_ignoredIssueKey != issueKey)
-                    {
-                        _pendingExternalIssue = issue;
-                        PresentMonCaptureService.WriteDiagnostic($"Known external ETW issue detected: {issueKey}; {issue.Reason}");
-                    }
-                }
-                if (_pendingExternalIssue is not null)
-                {
-                    ExternalIssueDetected?.Invoke(issue);
-                    return;
-                }
-            }
 
             var cleanup = await Task.Run(CleanupOrphanedCollectors, cancellationToken).ConfigureAwait(false);
             if (cleanup.Cleaned > 0)
@@ -286,140 +221,54 @@ public sealed class CaptureRecoveryModule : IDisposable
         }
     }
 
-    private static async Task<CaptureExternalIssue?> DetectKnownExternalIssueAsync(CancellationToken cancellationToken)
-    {
-        var sessionOutput = await QueryEtwSessionsAsync(cancellationToken).ConfigureAwait(false);
-        if (sessionOutput is null)
-            return null;
-
-        if (ContainsSession(sessionOutput, "DCA_PMON"))
-        {
-            var state = GetServiceState("ESRV_SVC_QUEENCREEK");
-            return new CaptureExternalIssue(
-                CaptureIssueKind.IntelDcaPmon,
-                "DCA_PMON",
-                "ESRV_SVC_QUEENCREEK",
-                state is null
-                    ? "Intel DCA_PMON is active, but its previously associated Intel service is not installed; the session may be stale."
-                    : "Intel DCA_PMON is active while frame collection is stalled. Previous diagnostics linked this session to lost DXGI ETW events.");
-        }
-
-        if (ContainsSession(sessionOutput, "FrameViewService"))
-        {
-            var serviceState = GetServiceState("FvSvc");
-            var producerRunning = IsNvidiaFrameViewPresentMonRunning();
-            if (!producerRunning || !string.Equals(serviceState, "Running", StringComparison.OrdinalIgnoreCase))
-                return new CaptureExternalIssue(
-                    CaptureIssueKind.NvidiaFrameView,
-                    "FrameViewService",
-                    "FvSvc",
-                    "A FrameView ETW session remains active, but its PresentMon collector or service is stopped. Previously, restarting FvSvc cleared the stale session and restored frame monitoring.");
-        }
-
-        return null;
-    }
-
     private static async Task<string?> QueryEtwSessionsAsync(CancellationToken cancellationToken)
     {
-        try
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            var info = new ProcessStartInfo
+            try
             {
-                FileName = "logman.exe",
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            info.ArgumentList.Add("query");
-            info.ArgumentList.Add("-ets");
-            using var process = Process.Start(info);
-            if (process is null)
-                return null;
+                var info = new ProcessStartInfo
+                {
+                    FileName = "logman.exe",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                info.ArgumentList.Add("query");
+                info.ArgumentList.Add("-ets");
+                using var process = Process.Start(info);
+                if (process is null)
+                    return null;
 
-            var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-            try { await process.WaitForExitAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false); }
-            catch (TimeoutException)
-            {
-                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-                return null;
-            }
-            var output = await stdout.ConfigureAwait(false);
-            var error = await stderr.ConfigureAwait(false);
-            if (process.ExitCode != 0)
-            {
+                var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+                var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+                try { await process.WaitForExitAsync(cancellationToken).WaitAsync(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false); }
+                catch (TimeoutException)
+                {
+                    try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                    return null;
+                }
+                var output = await stdout.ConfigureAwait(false);
+                var error = await stderr.ConfigureAwait(false);
+                if (process.ExitCode == 0)
+                    return output + Environment.NewLine + error;
+
                 PresentMonCaptureService.WriteDiagnostic(
-                    $"ETW session inventory failed (logman exit {process.ExitCode}): {error.Trim()} {output.Trim()}".Trim());
-                return null;
+                    $"ETW session inventory failed on attempt {attempt}/3 (logman exit {process.ExitCode}): {error.Trim()} {output.Trim()}".Trim());
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+            {
+                PresentMonCaptureService.WriteDiagnostic($"ETW session inventory unavailable on attempt {attempt}/3: {ex.Message}");
             }
 
-            return output + Environment.NewLine + error;
+            if (attempt < 3)
+                await Task.Delay(TimeSpan.FromMilliseconds(400 * attempt), cancellationToken).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
-        {
-            PresentMonCaptureService.WriteDiagnostic($"ETW session inventory unavailable: {ex.Message}");
-            return null;
-        }
-    }
 
-    private static string? GetServiceState(string serviceName)
-    {
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(
-                "root\\CIMV2", $"SELECT State FROM Win32_Service WHERE Name='{serviceName}'");
-            using var rows = searcher.Get();
-            foreach (ManagementObject row in rows)
-            using (row)
-                return row["State"] as string;
-        }
-        catch (ManagementException ex)
-        {
-            PresentMonCaptureService.WriteDiagnostic($"Service status query failed for {serviceName}: {ex.Message}");
-        }
         return null;
     }
-
-    private static bool IsNvidiaFrameViewPresentMonRunning()
-    {
-        try
-        {
-            using var serviceSearcher = new ManagementObjectSearcher(
-                "root\\CIMV2", "SELECT ProcessId FROM Win32_Service WHERE Name='FvSvc' AND State='Running'");
-            using var services = serviceSearcher.Get();
-            uint serviceProcessId = 0;
-            foreach (ManagementObject service in services)
-            using (service)
-            {
-                serviceProcessId = Convert.ToUInt32(service["ProcessId"], System.Globalization.CultureInfo.InvariantCulture);
-                break;
-            }
-
-            if (serviceProcessId == 0)
-                return false;
-
-            using var searcher = new ManagementObjectSearcher(
-                "root\\CIMV2", "SELECT ParentProcessId FROM Win32_Process WHERE Name='PresentMon_x64.exe'");
-            using var rows = searcher.Get();
-            foreach (ManagementObject row in rows)
-            using (row)
-                if (Convert.ToUInt32(row["ParentProcessId"], System.Globalization.CultureInfo.InvariantCulture) == serviceProcessId)
-                    return true;
-        }
-        catch (ManagementException ex)
-        {
-            PresentMonCaptureService.WriteDiagnostic($"FrameView process query failed: {ex.Message}");
-        }
-        return false;
-    }
-
-    private static bool ContainsSession(string output, string name) =>
-        output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Any(line => line.Contains(name, StringComparison.OrdinalIgnoreCase));
-
-    private static string GetIssueKey(CaptureExternalIssue issue) => $"{issue.Kind}:{issue.SessionName}";
 
     private static DateTimeOffset? Max(DateTimeOffset? left, DateTimeOffset? right) =>
         left is null ? right : right is null ? left : left.Value > right.Value ? left : right;

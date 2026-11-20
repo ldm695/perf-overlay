@@ -24,7 +24,7 @@ PerfOverlay 是一款适用于 Windows 的性能悬浮窗，会自动监视当�
 
 ## 采集故障排查
 
-PresentMon 位于 `tools\PresentMon.exe`，其许可证和第三方声明位于 `licenses` 目录。如果帧采集无法启动，请确认当前 Windows 账户拥有所需的 Performance Log Users 权限。采集失败和自动恢复信息记录在 `%LOCALAPPDATA%\PerfOverlay\capture.log`，并在应用内报告。程序只清理自身遗留的采集器和 ETW 会话。如果 Windows 无法提供 ETW 会话清单，修复会明确报告失败，不会将其误判为空清单。检测到已知 Intel `DCA_PMON` 或 NVIDIA FrameView 会话故障时，程序会先询问，再请求管理员权限重启相关服务。
+PresentMon 位于 `tools\PresentMon.exe`，其许可证和第三方声明位于 `licenses` 目录。如果帧采集无法启动，请确认当前 Windows 账户拥有所需的 Performance Log Users 权限。采集失败和自动恢复信息记录在 `%LOCALAPPDATA%\PerfOverlay\capture.log`，并在应用内报告。程序只清理自身遗留的采集器和 ETW 会话。如果 Windows 无法提供 ETW 会话清单，修复会明确报告失败，不会将其误判为空清单；修复流程不会管理外部遥测服务或采集器。
 
 ## 构建与发布
 
