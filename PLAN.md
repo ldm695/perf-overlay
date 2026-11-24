@@ -6,7 +6,7 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 
 ## Current implementation
 
-- WPF transparent overlay with notification-area settings, monitor and position controls, horizontal/vertical layouts, and whole-overlay automatic, per-item automatic, white, and black text color modes. Per-item automatic color is chosen independently for each metric group and GPU; horizontal separators adapt independently. The pixel settings window has separate shortcut and overlay-data subpages; its main page is shorter and expands vertically on subpages.
+- WPF transparent overlay with notification-area settings, monitor and position controls, horizontal/vertical layouts, and whole-overlay automatic, white, and black text color modes. The pixel settings window has separate shortcut and overlay-data subpages; its main page is shorter and expands vertically on subpages.
 - Independent global shortcuts control the settings window (`Ctrl+Alt+F4` by default) and overlay visibility (`Ctrl+Shift+F4` by default). Each can be reassigned in settings.
 - Overlay-data toggles control the visibility of FPS, base FPS, 1% Low, GPU, CPU, memory, and latency without stopping their collection. FPS definitions and detected GPU model names are shown on that subpage.
 - PerMonitorV2 DPI awareness is set by an early module initializer before WPF creates windows. The app manifest contains no duplicate DPI declaration, and Release builds are warning-free.
@@ -20,6 +20,7 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 
 ## Release checklist
 
+- [x] Version 1.1.5 removes per-item automatic text color. Existing settings saved as `PerItemAuto` are migrated to `Auto`; the overlay-visibility gate for automatic capture recovery remains in place.
 - [x] Version 1.1.4 adds `PER-ITEM AUTO`, preserving the existing whole-overlay `AUTO` mode. FPS values share a color, GPUs adapt independently, and horizontal separators adapt separately.
 - [x] Automatic capture recovery only restarts the collector while the overlay is visible; collection and startup orphan cleanup behavior remain unchanged.
 - [x] Version 1.1.3 identifies orphaned PerfOverlay ETW sessions by their invariant session-name format, independent of the localized type/status columns returned by `logman`.

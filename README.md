@@ -10,7 +10,7 @@ PerfOverlay is a Windows performance overlay that follows the foreground applica
 
 The overlay starts with Windows foreground monitoring active. Left-click the notification-area icon to open settings. Right-click it for **Open Settings** or **Exit**; the tray-menu Exit closes immediately. The settings window's Exit App button asks once before closing. Use `Ctrl+Alt+F4` to open or hide settings and `Ctrl+Shift+F4` to show or hide the overlay; both shortcuts can be changed independently. Hiding the settings window or overlay does not stop monitoring.
 
-Settings include monitor, position, layout, text color, and separate shortcut controls. Text color offers **AUTO** (one color for the whole overlay), **PER-ITEM AUTO** (each metric group adapts independently to its background), **WHITE**, and **BLACK**. In per-item mode, FPS values share a color, each GPU adapts separately, and horizontal separators adapt independently. The **Overlay Data** subpage can show or hide FPS, base FPS, 1% Low, GPU, CPU, memory, and latency independently; hidden metrics continue to be collected. This page also explains the FPS values and lists detected GPU models. The pixel-style settings window uses a shorter main page and expands vertically on its subpages.
+Settings include monitor, position, layout, text color, and separate shortcut controls. Text color offers **AUTO** (one color for the whole overlay), **WHITE**, and **BLACK**. The **Overlay Data** subpage can show or hide FPS, base FPS, 1% Low, GPU, CPU, memory, and latency independently; hidden metrics continue to be collected. This page also explains the FPS values and lists detected GPU models. The pixel-style settings window uses a shorter main page and expands vertically on its subpages.
 
 ## Displayed metrics
 
@@ -26,7 +26,7 @@ PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-part
 
 ## Build and publish
 
-Current release: **1.1.4**.
+Current release: **1.1.5**.
 
 ```powershell
 dotnet restore PerfOverlay.sln

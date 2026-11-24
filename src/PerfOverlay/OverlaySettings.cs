@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.IO;
 
@@ -34,7 +35,18 @@ public sealed record OverlaySettings
         try
         {
             if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<OverlaySettings>(File.ReadAllText(FilePath)) ?? new();
+            {
+                var json = File.ReadAllText(FilePath);
+                if (JsonNode.Parse(json) is JsonObject root &&
+                    string.Equals(root[nameof(TextColorMode)]?.GetValue<string>(), "PerItemAuto", StringComparison.OrdinalIgnoreCase))
+                {
+                    root[nameof(TextColorMode)] = nameof(OverlayTextColorMode.Auto);
+                    json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                    File.WriteAllText(FilePath, json);
+                }
+
+                return JsonSerializer.Deserialize<OverlaySettings>(json) ?? new();
+            }
         }
         catch { }
         return new();
@@ -50,7 +62,6 @@ public sealed record OverlaySettings
 public enum OverlayTextColorMode
 {
     Auto,
-    PerItemAuto,
     White,
     Black
 }
