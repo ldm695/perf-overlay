@@ -10,7 +10,7 @@ PerfOverlay is a Windows performance overlay that follows the foreground applica
 
 The overlay starts with Windows foreground monitoring active. Left-click the notification-area icon to open settings. Right-click it for **Open Settings** or **Exit**; the tray-menu Exit closes immediately. The settings window's Exit App button asks once before closing. Use `Ctrl+Alt+F4` to open or hide settings and `Ctrl+Shift+F4` to show or hide the overlay; both shortcuts can be changed independently. Hiding the settings window or overlay does not stop monitoring.
 
-Settings include monitor, position, layout, text color, and separate shortcut controls. The **Overlay Data** subpage can show or hide FPS, base FPS, 1% Low, GPU, CPU, memory, and latency independently; hidden metrics continue to be collected. This page also explains the FPS values and lists detected GPU models. The pixel-style settings window uses a shorter main page and expands vertically on its subpages.
+Settings include monitor, position, layout, text color, and separate shortcut controls. Text color offers **AUTO** (one color for the whole overlay), **PER-ITEM AUTO** (each metric group adapts independently to its background), **WHITE**, and **BLACK**. In per-item mode, FPS values share a color, each GPU adapts separately, and horizontal separators adapt independently. The **Overlay Data** subpage can show or hide FPS, base FPS, 1% Low, GPU, CPU, memory, and latency independently; hidden metrics continue to be collected. This page also explains the FPS values and lists detected GPU models. The pixel-style settings window uses a shorter main page and expands vertically on its subpages.
 
 ## Displayed metrics
 
@@ -22,11 +22,11 @@ Settings include monitor, position, layout, text color, and separate shortcut co
 - **RAM:** system physical memory in use.
 - **LAT:** average PresentMon `MsPCLatency` over the recent one-second window. This is PC latency, not render latency; unsupported or unavailable data shows N/A.
 
-PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-party notices in the `licenses` folder. If frame capture cannot start, check that the Windows account has the required Performance Log Users permission. Capture failures and automatic recovery are logged at `%LOCALAPPDATA%\PerfOverlay\capture.log` and reported through the app. The app cleans up only its own orphaned collectors and ETW sessions. If Windows cannot provide the ETW session inventory, repair reports the failure instead of treating it as an empty inventory. Repair does not manage external telemetry services or collectors.
+PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-party notices in the `licenses` folder. If frame capture cannot start, check that the Windows account has the required Performance Log Users permission. Capture failures and automatic recovery are logged at `%LOCALAPPDATA%\PerfOverlay\capture.log` and reported through the app. Automatic health recovery restarts capture only while the overlay is visible; hiding the overlay does not stop collection or startup cleanup. The app cleans up only its own orphaned collectors and ETW sessions. If Windows cannot provide the ETW session inventory, repair reports the failure instead of treating it as an empty inventory. Repair does not manage external telemetry services or collectors.
 
 ## Build and publish
 
-Current release: **1.1.3**.
+Current release: **1.1.4**.
 
 ```powershell
 dotnet restore PerfOverlay.sln

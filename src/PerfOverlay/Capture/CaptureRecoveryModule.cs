@@ -29,11 +29,18 @@ public sealed class CaptureRecoveryModule : IDisposable
     private bool _exhaustionReported;
     private DateTimeOffset _nextRestartAllowedAt;
     private volatile bool _automaticRepairEnabled = true;
+    private volatile bool _overlayVisible = true;
 
     public bool AutomaticRepairEnabled
     {
         get => _automaticRepairEnabled;
         set => _automaticRepairEnabled = value;
+    }
+
+    public bool OverlayVisible
+    {
+        get => _overlayVisible;
+        set => _overlayVisible = value;
     }
 
     public event Action<string>? AutomaticRecoveryOccurred;
@@ -179,7 +186,7 @@ public sealed class CaptureRecoveryModule : IDisposable
                 return;
             }
 
-            if (!CanRestart(now))
+            if (!OverlayVisible || !CanRestart(now))
                 return;
 
             try

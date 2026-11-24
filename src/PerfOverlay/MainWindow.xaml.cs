@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private GlobalHotKey? _overlayHotKey;
     private OverlaySettings _settings = OverlaySettings.Load();
     private bool? _autoTextUsesWhite;
+    private readonly Dictionary<string, bool> _perItemTextUsesWhite = new(StringComparer.Ordinal);
     private bool _repairPromptOpen;
     private IReadOnlyList<string>? _pendingElevatedCleanupSessions;
 
@@ -207,6 +208,7 @@ public partial class MainWindow : Window
         ApplyTextColor();
         if (!_settings.OverlayVisible)
             Hide();
+        _captureRecovery.OverlayVisible = _settings.OverlayVisible;
         _captureRecovery.AutomaticRepairEnabled = _settings.AutomaticRepairEnabled;
         _captureRecovery.Start();
         _hardware.Start();
@@ -383,6 +385,8 @@ public partial class MainWindow : Window
         SetMetrics(_statistics.GetSnapshot(), _hardwareSnapshot);
         if (_settings.TextColorMode == OverlayTextColorMode.Auto)
             UpdateAutomaticTextColor();
+        else if (_settings.TextColorMode == OverlayTextColorMode.PerItemAuto)
+            UpdatePerItemAutomaticTextColors();
     }
 
     private void StartTargetCapture(int pid)
@@ -474,20 +478,30 @@ public partial class MainWindow : Window
             var type = gpu.Kind switch { GpuAdapterKind.Integrated => "iGPU", GpuAdapterKind.External => "eGPU", _ => "dGPU" };
             var utilization = gpu.UtilizationPercent is double usage ? $"{usage:0}%" : "N/A";
             var vram = gpu.VramPercent is double memory ? $"{memory:0}%" : "N/A";
+            var key = GetGpuColorKey(gpu, i);
             if (i > 0)
-                GpuMetricsPanel.Children.Add(CreateGpuTextBlock(",", false, new Thickness(2, 0, 2, 0)));
-            GpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram));
-            VerticalGpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram));
+            {
+                var separatorKey = $"gpu-separator:{GetGpuColorKey(ordered[i - 1], i - 1)}:{key}";
+                var separator = CreateGpuTextBlock(",", false, new Thickness(2, 0, 2, 0));
+                separator.Tag = separatorKey;
+                GpuMetricsPanel.Children.Add(separator);
+            }
+            GpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram, key));
+            VerticalGpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram, key));
         }
     }
 
-    private StackPanel CreateGpuMetricRow(string label, string utilization, string memory)
+    private static string GetGpuColorKey(GpuAdapterMetrics gpu, int index) =>
+        $"gpu:{gpu.Kind}:{gpu.Name}:{index}";
+
+    private StackPanel CreateGpuMetricRow(string label, string utilization, string memory, string colorKey)
     {
         var labelsOnRight = _settings.Vertical && IsRightAlignedPreset();
         var row = new StackPanel
         {
             Orientation = System.Windows.Controls.Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center,
+            Tag = colorKey,
             HorizontalAlignment = labelsOnRight
                 ? System.Windows.HorizontalAlignment.Right
                 : System.Windows.HorizontalAlignment.Stretch
@@ -610,10 +624,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        UpdateAutomaticTextColor();
+        if (_settings.TextColorMode == OverlayTextColorMode.Auto)
+            UpdateAutomaticTextColor(forceApply: true);
+        else
+            UpdatePerItemAutomaticTextColors();
     }
 
-    private void UpdateAutomaticTextColor()
+    private void UpdateAutomaticTextColor(bool forceApply = false)
     {
         if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0)
             return;
@@ -666,11 +683,157 @@ public partial class MainWindow : Window
             null => medianLuminance < 0.5
         };
 
-        if (_autoTextUsesWhite != useWhite)
+        if (forceApply || _autoTextUsesWhite != useWhite)
         {
             _autoTextUsesWhite = useWhite;
             SetOverlayTextColor(useWhite ? Colors.White : Colors.Black);
         }
+    }
+
+    private void UpdatePerItemAutomaticTextColors()
+    {
+        if (!IsVisible || ActualWidth <= 0 || ActualHeight <= 0)
+            return;
+
+        var dc = GetDC(IntPtr.Zero);
+        if (dc == IntPtr.Zero)
+            return;
+
+        try
+        {
+            foreach (var target in GetPerItemColorTargets())
+            {
+                var luminances = GetElementBackgroundLuminances(dc, target.Element);
+                if (luminances.Count == 0)
+                {
+                    if (_perItemTextUsesWhite.TryGetValue(target.Key, out var previous))
+                        ApplyColorTarget(target, previous);
+                    continue;
+                }
+
+                luminances.Sort();
+                var middle = luminances.Count / 2;
+                var medianLuminance = luminances.Count % 2 == 0
+                    ? (luminances[middle - 1] + luminances[middle]) / 2
+                    : luminances[middle];
+                var useWhite = ChooseAutomaticTextColor(medianLuminance,
+                    _perItemTextUsesWhite.TryGetValue(target.Key, out var prior) ? prior : null);
+                _perItemTextUsesWhite[target.Key] = useWhite;
+                ApplyColorTarget(target, useWhite);
+            }
+        }
+        finally
+        {
+            ReleaseDC(IntPtr.Zero, dc);
+        }
+    }
+
+    private IEnumerable<(string Key, FrameworkElement Element, bool PreserveAlpha)> GetPerItemColorTargets()
+    {
+        var fpsElement = _settings.Vertical ? VerticalFpsRow : FpsGroup;
+        if (fpsElement.IsVisible)
+            yield return ("fps", fpsElement, false);
+
+        var gpuPanel = _settings.Vertical ? VerticalGpuMetricsPanel : GpuMetricsPanel;
+        if (gpuPanel.IsVisible)
+        {
+            foreach (var child in gpuPanel.Children)
+            {
+                if (child is StackPanel row && row.Tag is string rowKey && row.IsVisible)
+                    yield return (rowKey, row, false);
+                else if (child is TextBlock comma && comma.Tag is string separatorKey && comma.IsVisible)
+                    yield return (separatorKey, comma, false);
+            }
+        }
+
+        var cpuElement = _settings.Vertical ? VerticalCpuRow : HorizontalCpuGroup;
+        if (cpuElement.IsVisible)
+            yield return ("cpu", cpuElement, false);
+
+        var memoryElement = _settings.Vertical ? VerticalMemoryRow : HorizontalMemoryGroup;
+        if (memoryElement.IsVisible)
+            yield return ("memory", memoryElement, false);
+
+        var latencyElement = _settings.Vertical ? VerticalLatencyRow : HorizontalLatencyGroup;
+        if (latencyElement.IsVisible)
+            yield return ("latency", latencyElement, false);
+
+        if (!_settings.Vertical)
+        {
+            var separators = new[]
+            {
+                HorizontalFpsSeparator,
+                HorizontalGpuSeparator,
+                HorizontalCpuSeparator,
+                HorizontalMemorySeparator
+            };
+            for (var i = 0; i < separators.Length; i++)
+            {
+                if (separators[i].IsVisible)
+                    yield return ($"category-separator:{i}", separators[i], true);
+            }
+        }
+    }
+
+    private List<double> GetElementBackgroundLuminances(IntPtr dc, FrameworkElement element)
+    {
+        var luminances = new List<double>(12);
+        if (!element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+            return luminances;
+
+        try
+        {
+            var width = element.ActualWidth;
+            var height = element.ActualHeight;
+            var topLeft = element.PointToScreen(new System.Windows.Point(0, 0));
+            var bottomRight = element.PointToScreen(new System.Windows.Point(width, height));
+            var left = topLeft.X;
+            var top = topLeft.Y;
+            var right = bottomRight.X;
+            var bottom = bottomRight.Y;
+            var offset = 2.0;
+
+            for (var i = 1; i <= 3; i++)
+            {
+                var x = left + (right - left) * i / 4;
+                var y = top + (bottom - top) * i / 4;
+                AddScreenBackgroundLuminance(dc, x, top - offset, luminances);
+                AddScreenBackgroundLuminance(dc, x, bottom + offset, luminances);
+                AddScreenBackgroundLuminance(dc, left - offset, y, luminances);
+                AddScreenBackgroundLuminance(dc, right + offset, y, luminances);
+            }
+        }
+        catch (InvalidOperationException) { }
+
+        return luminances;
+    }
+
+    private static bool ChooseAutomaticTextColor(double luminance, bool? previous) => previous switch
+    {
+        true => luminance < 0.55,
+        false => luminance < 0.45,
+        null => luminance < 0.5
+    };
+
+    private void ApplyColorTarget((string Key, FrameworkElement Element, bool PreserveAlpha) target, bool useWhite)
+    {
+        var color = useWhite ? Colors.White : Colors.Black;
+        if (target.PreserveAlpha)
+            color.A = 0x55;
+
+        ApplyTextColorToVisualTree(target.Element, new SolidColorBrush(color));
+    }
+
+    private void AddScreenBackgroundLuminance(IntPtr dc, double x, double y, ICollection<double> luminances)
+    {
+        var colorRef = GetPixel(dc, (int)Math.Round(x), (int)Math.Round(y));
+        if (colorRef == 0xFFFFFFFF)
+            return;
+
+        var red = colorRef & 0xFF;
+        var green = (colorRef >> 8) & 0xFF;
+        var blue = (colorRef >> 16) & 0xFF;
+        luminances.Add((0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255.0);
     }
 
     private void AddBackgroundLuminance(IntPtr dc, double x, double y, ICollection<double> luminances)
@@ -710,6 +873,7 @@ public partial class MainWindow : Window
     {
         _settings = _settings with { OverlayVisible = show };
         _settings.Save();
+        _captureRecovery.OverlayVisible = show;
         _configuration?.SetOverlayVisibility(show);
         if (!show)
             Hide();

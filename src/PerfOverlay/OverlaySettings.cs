@@ -50,6 +50,7 @@ public sealed record OverlaySettings
 public enum OverlayTextColorMode
 {
     Auto,
+    PerItemAuto,
     White,
     Black
 }
