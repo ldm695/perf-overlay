@@ -37,3 +37,5 @@ dotnet publish src\PerfOverlay\PerfOverlay.csproj --configuration Release --runt
 ```
 
 程序在 WPF 创建窗口前，通过模块初始化器设置 `PerMonitorV2` DPI 感知。应用清单仅保留执行级别声明，避免重复配置 DPI。当前 Release 构建无警告。
+
+应用与托盘图标采用契合设置窗口配色的 16×16 复古像素显示器设计（`artifacts\PerfOverlay-icon-square.ico` 与 `artifacts\PerfOverlay-icon-square.png`），可通过标准库 Python 运行 `python tools\generate_perf_overlay_icon.py` 零依赖重新生成。

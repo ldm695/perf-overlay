@@ -35,3 +35,5 @@ dotnet publish src\PerfOverlay\PerfOverlay.csproj --configuration Release --runt
 ```
 
 The app sets `PerMonitorV2` DPI awareness in a module initializer before WPF creates windows. The manifest contains only the execution-level declaration, avoiding duplicate DPI configuration. A clean Release build currently reports no warnings.
+
+The 16x16 retro pixel-monitor application and tray icon (`artifacts\PerfOverlay-icon-square.ico` and `artifacts\PerfOverlay-icon-square.png`) matches the settings window palette and can be regenerated with standard-library Python via `python tools\generate_perf_overlay_icon.py`.
