@@ -22,11 +22,11 @@ Settings include monitor, position, layout, text color, and separate shortcut co
 - **RAM:** system physical memory in use.
 - **LAT:** average PresentMon `MsPCLatency` over the recent one-second window. This is PC latency, not render latency; unsupported or unavailable data shows N/A.
 
-PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-party notices in the `licenses` folder. If frame capture cannot start, check that the Windows account has the required Performance Log Users permission. Capture failures and automatic recovery are logged at `%LOCALAPPDATA%\PerfOverlay\capture.log` and reported through the app. Automatic health recovery restarts capture only while the overlay is visible; hiding the overlay does not stop collection or startup cleanup. The app cleans up only its own orphaned collectors and ETW sessions. If Windows cannot provide the ETW session inventory, repair reports the failure instead of treating it as an empty inventory. Repair does not manage external telemetry services or collectors.
+PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-party notices in the `licenses` folder. If frame capture cannot start, check that the Windows account has the required Performance Log Users permission. Capture failures and automatic recovery are logged at `%LOCALAPPDATA%\PerfOverlay\capture.log` and reported through the app. Automatic health recovery restarts capture only while the overlay is visible; hiding the overlay does not stop collection or startup cleanup. The app cleans up only its own orphaned collectors and ETW sessions. If Windows cannot provide the ETW session inventory, Repair reports that the cleanup check is incomplete and separately states whether PresentMon capture restarted. A zero cleaned count means no resources were found in the available scan; it does not confirm that no stale sessions remain. Repair does not manage external telemetry services or collectors.
 
 ## Build and publish
 
-Current release: **1.1.5**.
+Current release: **1.1.6**.
 
 ```powershell
 dotnet restore PerfOverlay.sln

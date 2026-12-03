@@ -161,16 +161,31 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (result.Error is null)
+            if (result.InventoryError is not null)
             {
                 _configuration?.SetCaptureRepairStatus(
-                    $"REPAIR COMPLETE. CLEANED {result.CleanedCollectors} STALE COLLECTOR(S); CAPTURE RESTARTED.");
+                    result.CaptureRestarted
+                        ? $"CAPTURE RESTARTED. CLEANED {result.CleanedResources} DETECTED RESOURCE(S); CLEANUP INCOMPLETE."
+                        : $"CLEANUP INCOMPLETE. CLEANED {result.CleanedResources} DETECTED RESOURCE(S).");
+                var details = $"{result.InventoryError}\n\nThe cleaned count includes only resources found before inventory failed; it does not confirm that no stale sessions remain.";
+                if (result.CaptureRestarted)
+                    details += "\n\nPresentMon capture restarted successfully.";
+                if (result.CaptureError is not null)
+                    details += $"\n\nPresentMon capture restart failed: {result.CaptureError}";
+                ShowInAppNotice("CLEANUP CHECK INCOMPLETE", details);
+                return;
             }
-            else
+
+            if (result.CaptureError is not null || !result.CaptureRestarted)
             {
                 _configuration?.SetCaptureRepairStatus("");
-                ShowInAppNotice("CAPTURE REPAIR FAILED", $"Capture repair failed: {result.Error}");
+                var error = result.CaptureError ?? "PresentMon capture was not restarted.";
+                ShowInAppNotice("CAPTURE REPAIR FAILED", $"Capture repair failed: {error}");
+                return;
             }
+
+            _configuration?.SetCaptureRepairStatus(
+                $"REPAIR COMPLETE. CLEANED {result.CleanedResources} STALE RESOURCE(S); CAPTURE RESTARTED.");
         }
         catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
         {

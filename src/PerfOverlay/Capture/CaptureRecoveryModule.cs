@@ -7,8 +7,10 @@ using System.Text.RegularExpressions;
 namespace PerfOverlay.Capture;
 
 public sealed record ManualCaptureRepairResult(
-    int CleanedCollectors,
-    string? Error,
+    int CleanedResources,
+    bool CaptureRestarted,
+    string? CaptureError,
+    string? InventoryError,
     IReadOnlyList<string>? UnstoppedSessions = null,
     bool RequiresElevation = false);
 
@@ -65,6 +67,8 @@ public sealed class CaptureRecoveryModule : IDisposable
                 $"Startup cleanup could not stop elevated ETW session(s): {string.Join(", ", cleanup.UnstoppedSessions)}");
             StartupCleanupRequiresElevation?.Invoke(cleanup.UnstoppedSessions);
         }
+        if (!cleanup.SessionInventoryAvailable && cleanup.InventoryError is not null)
+            PresentMonCaptureService.WriteDiagnostic($"Startup orphan cleanup incomplete: {cleanup.InventoryError}");
 
         _monitorTask ??= Task.Run(MonitorAsync);
     }
@@ -86,14 +90,12 @@ public sealed class CaptureRecoveryModule : IDisposable
                 PresentMonCaptureService.WriteDiagnostic($"Manual orphan cleanup incomplete: {error} Sessions: {reason}");
                 return new ManualCaptureRepairResult(
                     cleanup.Cleaned,
-                    error,
+                    false,
+                    null,
+                    cleanup.InventoryError,
                     cleanup.UnstoppedSessions,
                     cleanup.RequiresElevation);
             }
-
-            var inventoryWarning = cleanup.SessionInventoryAvailable
-                ? null
-                : "ETW session inventory failed; stale sessions could not be checked.";
 
             try
             {
@@ -105,12 +107,12 @@ public sealed class CaptureRecoveryModule : IDisposable
                     _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);
                 }
                 PresentMonCaptureService.WriteDiagnostic("Manual repair restarted the PerfOverlay PresentMon collector.");
-                return new ManualCaptureRepairResult(cleanup.Cleaned, inventoryWarning);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, true, null, cleanup.InventoryError);
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
             {
                 PresentMonCaptureService.WriteDiagnostic($"Manual PresentMon repair failed: {ex.Message}");
-                return new ManualCaptureRepairResult(cleanup.Cleaned, ex.Message);
+                return new ManualCaptureRepairResult(cleanup.Cleaned, false, ex.Message, cleanup.InventoryError);
             }
         }
         finally { _monitorGate.Release(); }
@@ -173,6 +175,8 @@ public sealed class CaptureRecoveryModule : IDisposable
             if (cleanup.Cleaned > 0)
                 PresentMonCaptureService.WriteDiagnostic(
                     $"Health recovery cleaned {cleanup.Cleaned} orphaned PerfOverlay collector/session resource(s)." );
+            if (!cleanup.SessionInventoryAvailable && cleanup.InventoryError is not null)
+                PresentMonCaptureService.WriteDiagnostic($"Health recovery could not verify orphan cleanup: {cleanup.InventoryError}");
             if (cleanup.UnstoppedSessions.Count > 0)
             {
                 PresentMonCaptureService.WriteDiagnostic(
@@ -281,7 +285,12 @@ public sealed class CaptureRecoveryModule : IDisposable
     private static DateTimeOffset? Max(DateTimeOffset? left, DateTimeOffset? right) =>
         left is null ? right : right is null ? left : left.Value > right.Value ? left : right;
 
-    private sealed record OrphanCleanupResult(int Cleaned, IReadOnlyList<string> UnstoppedSessions, bool RequiresElevation, bool SessionInventoryAvailable);
+    private sealed record OrphanCleanupResult(
+        int Cleaned,
+        IReadOnlyList<string> UnstoppedSessions,
+        bool RequiresElevation,
+        bool SessionInventoryAvailable,
+        string? InventoryError = null);
 
     private static OrphanCleanupResult CleanupOrphanedCollectors()
     {
@@ -290,6 +299,7 @@ public sealed class CaptureRecoveryModule : IDisposable
         var killed = 0;
         var unstoppedSessions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var requiresElevation = false;
+        string? inventoryError = null;
         try
         {
             using var searcher = new ManagementObjectSearcher(
@@ -367,7 +377,8 @@ public sealed class CaptureRecoveryModule : IDisposable
             }
             else
             {
-                return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false);
+                inventoryError = "ETW session inventory failed; stale ETW sessions could not be checked.";
+                return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false, inventoryError);
             }
 
             foreach (var row in processes)
@@ -375,8 +386,9 @@ public sealed class CaptureRecoveryModule : IDisposable
         }
         catch (Exception ex) when (ex is ManagementException or COMException or InvalidOperationException or ArgumentException)
         {
-            PresentMonCaptureService.WriteDiagnostic($"Orphaned collector scan failed: {ex.Message}");
-            return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false);
+            inventoryError = $"Collector process inventory failed; orphaned resources could not be fully checked. {ex.Message}";
+            PresentMonCaptureService.WriteDiagnostic($"Orphaned collector scan failed: {inventoryError}");
+            return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, false, inventoryError);
         }
         return new OrphanCleanupResult(killed, unstoppedSessions.ToArray(), requiresElevation, true);
     }

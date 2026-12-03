@@ -16,11 +16,12 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 - 1% Low is the arithmetic mean of the lowest 1% per-frame FPS in a rolling 30-second window; fewer than 100 valid samples produce N/A.
 - PC latency is the recent one-second average of `MsPCLatency`. It is distinct from render latency and remains N/A when unavailable.
 - CPU, GPU, and physical memory estimates come from Windows system counters and APIs.
-- Capture recovery cleans up orphaned PerfOverlay-owned PresentMon processes/ETW sessions on startup, then watches collector health. It limits automatic collector restarts to three per five minutes with a 30-second cooldown, only restarts capture while the overlay is visible, and avoids interpreting a foreground process that has never produced frame records as a capture failure.
+- Capture recovery cleans up orphaned PerfOverlay-owned PresentMon processes/ETW sessions on startup, then watches collector health. It limits automatic collector restarts to three per five minutes with a 30-second cooldown, only restarts capture while the overlay is visible, and avoids interpreting a foreground process that has never produced frame records as a capture failure. Manual repair reports cleanup inventory and PresentMon restart as separate outcomes; an incomplete inventory is never presented as proof that no stale sessions exist.
 - Capture recovery is limited to PerfOverlay-owned PresentMon processes and `PerfOverlay-*` ETW sessions. External telemetry services and collectors are outside the app's repair scope.
 
 ## Release checklist
 
+- [x] Version 1.1.6 distinguishes capture restart success from incomplete orphan-resource inventory. Manual Repair reports an incomplete scan clearly, and startup/automatic cleanup record inventory failures in `capture.log`.
 - [x] Version 1.1.5 removes per-item automatic text color. Existing settings saved as `PerItemAuto` are migrated to `Auto`; the overlay-visibility gate for automatic capture recovery remains in place.
 - [x] Version 1.1.4 adds `PER-ITEM AUTO`, preserving the existing whole-overlay `AUTO` mode. FPS values share a color, GPUs adapt independently, and horizontal separators adapt separately.
 - [x] Automatic capture recovery only restarts the collector while the overlay is visible; collection and startup orphan cleanup behavior remain unchanged.
