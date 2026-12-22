@@ -360,8 +360,18 @@ public partial class MainWindow : Window
 
     private void ShowTrayError(string message)
     {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+
         Dispatcher.BeginInvoke(new Action(() =>
-            _trayIcon?.ShowBalloonTip(5000, "PerfOverlay", message, System.Windows.Forms.ToolTipIcon.Error)));
+        {
+            try
+            {
+                _trayIcon?.ShowBalloonTip(5000, "PerfOverlay", message, System.Windows.Forms.ToolTipIcon.Error);
+            }
+            catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
+        }));
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -390,6 +400,8 @@ public partial class MainWindow : Window
             }
             catch (ArgumentException) { }
             catch (InvalidOperationException) { }
+            catch (System.ComponentModel.Win32Exception) { }
+            catch (UnauthorizedAccessException) { }
         }
         else
         {
@@ -430,6 +442,14 @@ public partial class MainWindow : Window
         {
             return false;
         }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     private static bool IsCaptureTargetAlive(int processId)
@@ -444,6 +464,14 @@ public partial class MainWindow : Window
             return false;
         }
         catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
         {
             return false;
         }
@@ -755,6 +783,7 @@ public partial class MainWindow : Window
         var bounds = screen.Bounds;
         var scale = GetMonitorScale(bounds);
         var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero) return;
         var overlayWidth = ActualWidth * scale;
         var overlayHeight = ActualHeight * scale;
         if (GetWindowRect(hwnd, out var currentRect) && currentRect.Right > currentRect.Left && currentRect.Bottom > currentRect.Top)
@@ -798,9 +827,17 @@ public partial class MainWindow : Window
         _hardware.Dispose();
         _configurationHotKey?.Dispose();
         _overlayHotKey?.Dispose();
-        if (_trayIcon is not null) { _trayIcon.Visible = false; _trayIcon.Dispose(); }
+        if (_trayIcon is not null)
+        {
+            var trayIcon = _trayIcon;
+            _trayIcon = null;
+            trayIcon.Visible = false;
+            trayIcon.Dispose();
+        }
         _trayContextMenu?.Dispose();
+        _trayContextMenu = null;
         _trayIconImage?.Dispose();
+        _trayIconImage = null;
     }
 
     [StructLayout(LayoutKind.Sequential)]

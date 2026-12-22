@@ -23,9 +23,13 @@ public partial class App : System.Windows.Application
 #endif
     private Mutex? _instanceMutex;
     private bool _ownsInstanceMutex;
+    private readonly object _exceptionBurstGate = new();
+    private readonly Queue<DateTimeOffset> _recentDispatcherExceptions = new();
+    private bool _isShuttingDown;
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        RegisterGlobalExceptionHandlers();
         var retryCaptureRepair = false;
         var parentPid = 0;
         if (e.Args.Length == 2 && e.Args[0] == "--retry-capture-repair")
@@ -60,6 +64,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        _isShuttingDown = true;
         if (_ownsInstanceMutex)
         {
             try { _instanceMutex?.ReleaseMutex(); }
@@ -67,6 +72,47 @@ public partial class App : System.Windows.Application
         }
         _instanceMutex?.Dispose();
         base.OnExit(e);
+    }
+
+    private void RegisterGlobalExceptionHandlers()
+    {
+        DispatcherUnhandledException += (_, args) =>
+        {
+            var canKeepRunning = ShouldKeepRunningAfterDispatcherException(args.Exception);
+            Capture.PresentMonCaptureService.WriteDiagnostic(
+                $"Unhandled dispatcher exception (pid={Environment.ProcessId}, handled={canKeepRunning}): {args.Exception}");
+            if (canKeepRunning)
+                args.Handled = true;
+        };
+
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+        {
+            Capture.PresentMonCaptureService.WriteDiagnostic(
+                $"Unhandled domain exception (pid={Environment.ProcessId}, terminating={args.IsTerminating}): {args.ExceptionObject}");
+        };
+
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Capture.PresentMonCaptureService.WriteDiagnostic(
+                $"Unobserved task exception (pid={Environment.ProcessId}): {args.Exception}");
+            args.SetObserved();
+        };
+    }
+
+    private bool ShouldKeepRunningAfterDispatcherException(Exception exception)
+    {
+        if (_isShuttingDown || exception is OutOfMemoryException or AccessViolationException)
+            return false;
+
+        lock (_exceptionBurstGate)
+        {
+            var now = DateTimeOffset.UtcNow;
+            while (_recentDispatcherExceptions.Count > 0 && now - _recentDispatcherExceptions.Peek() > TimeSpan.FromMinutes(1))
+                _recentDispatcherExceptions.Dequeue();
+
+            _recentDispatcherExceptions.Enqueue(now);
+            return _recentDispatcherExceptions.Count <= 5;
+        }
     }
 }
 

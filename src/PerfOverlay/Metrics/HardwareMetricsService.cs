@@ -26,14 +26,39 @@ public sealed class HardwareMetricsService : IDisposable
     private async Task PollLoopAsync()
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        do
+        string? lastErrorSignature = null;
+        try
         {
-            var cpu = ReadCpuUtilization();
-            var memory = ReadMemoryUtilization();
-            var gpus = ReadGpuAdapters();
-            MetricsUpdated?.Invoke(new HardwareMetrics(cpu, memory, gpus));
+            do
+            {
+                try
+                {
+                    var cpu = ReadCpuUtilization();
+                    var memory = ReadMemoryUtilization();
+                    var gpus = ReadGpuAdapters();
+                    MetricsUpdated?.Invoke(new HardwareMetrics(cpu, memory, gpus));
+                    lastErrorSignature = null;
+                }
+                catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    var signature = $"{ex.GetType().FullName}: {ex.Message}";
+                    if (!string.Equals(signature, lastErrorSignature, StringComparison.Ordinal))
+                    {
+                        lastErrorSignature = signature;
+                        Capture.PresentMonCaptureService.WriteDiagnostic(
+                            $"Hardware metrics poll failed (pid={Environment.ProcessId}): {signature}");
+                    }
+                }
+            }
+            while (await timer.WaitForNextTickAsync(_cancellation.Token).ConfigureAwait(false));
         }
-        while (await timer.WaitForNextTickAsync(_cancellation.Token).ConfigureAwait(false));
+        catch (OperationCanceledException) when (_cancellation.IsCancellationRequested)
+        {
+        }
     }
 
     private double? ReadCpuUtilization()
