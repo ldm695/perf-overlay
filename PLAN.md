@@ -18,9 +18,12 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 - CPU, GPU, and physical memory estimates come from Windows system counters and APIs.
 - Capture recovery cleans up orphaned PerfOverlay-owned PresentMon processes/ETW sessions on startup, then watches collector health. It limits automatic collector restarts to three per five minutes with a 30-second cooldown, only restarts capture while the overlay is visible, and avoids interpreting a foreground process that has never produced frame records as a capture failure. Manual repair reports cleanup inventory and PresentMon restart as separate outcomes; an incomplete inventory is never presented as proof that no stale sessions exist.
 - Capture recovery is limited to PerfOverlay-owned PresentMon processes and `PerfOverlay-*` ETW sessions. External telemetry services and collectors are outside the app's repair scope.
+- Timed overlay refreshes update existing controls only when displayed values change. GPU rows are reused between hardware polls, and window positioning is recalculated after a real size change rather than forcing layout every tick.
 
 ## Release checklist
 
+- [x] Version 1.1.9 keeps the monitor selector populated when its saved device name is empty or unavailable, falling back to the primary or first display.
+- [x] Version 1.1.8 reduces high-frequency WPF control recreation and forced layout during overlay refreshes.
 - [x] Version 1.1.6 distinguishes capture restart success from incomplete orphan-resource inventory. Manual Repair reports an incomplete scan clearly, and startup/automatic cleanup record inventory failures in `capture.log`.
 - [x] Version 1.1.5 removes per-item automatic text color. Existing settings saved as `PerItemAuto` are migrated to `Auto`; the overlay-visibility gate for automatic capture recovery remains in place.
 - [x] Version 1.1.4 adds `PER-ITEM AUTO`, preserving the existing whole-overlay `AUTO` mode. FPS values share a color, GPUs adapt independently, and horizontal separators adapt separately.
@@ -29,10 +32,10 @@ Provide a small, read-only Windows overlay for foreground games and graphics app
 - [x] Version 1.1.2 reports ETW session inventory query failures as repair failures instead of treating an unavailable inventory as empty.
 
 - [x] Keep only production capture and metrics code in the app; remove unused ETW prototypes, probes, and debug-only frame exports.
-- [x] Keep the solution buildable, including the frame-statistics test project. The solution was compiled; the test suite was not run.
+- [x] Keep the solution buildable, including the frame-statistics test project. Version 1.1.9 Release build passed with 0 warnings and 0 errors; all 6 tests passed.
 - [x] Publish a self-contained `win-x64` package with PresentMon, a user README, and all license notices.
 - [x] Embed the project ICO in Release; verify the executable's extracted 32x32 image matches the current icon source.
-- [x] Verify the package layout and refresh the release archive after the final source edits. The folder has six files; the archive contains the same six entries and no PDB.
+- [x] Verify the package layout and refresh the release archive after the final source edits. The self-contained package has seven files, including both README files and all license notices, with no PDB.
 - [x] Preserve historical investigation material locally under `artifacts\diagnostics`; exclude machine-specific captures from source control and the user-facing release.
 
 ## Known limitations

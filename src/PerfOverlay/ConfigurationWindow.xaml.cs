@@ -63,9 +63,6 @@ public partial class ConfigurationWindow : Window
                 $"{GetFriendlyMonitorName(screen.DeviceName)}  {screen.Bounds.Width}X{screen.Bounds.Height}{(screen.Primary ? "  PRIMARY" : "")}"))
             .ToArray();
         MonitorSelector.ItemsSource = monitors;
-        MonitorSelector.SelectedItem = monitors.FirstOrDefault(x => x.DeviceName == settings.MonitorDeviceName)
-            ?? monitors.FirstOrDefault(x => System.Windows.Forms.Screen.AllScreens.FirstOrDefault(s => s.DeviceName == x.DeviceName)?.Primary == true)
-            ?? monitors.FirstOrDefault();
         LoadSettings(settings);
         UpdateGpuAdapters(gpus);
 
@@ -92,9 +89,11 @@ public partial class ConfigurationWindow : Window
 
     private void LoadSettings(OverlaySettings settings)
     {
-        MonitorSelector.SelectedItem = MonitorSelector.ItemsSource is IEnumerable<MonitorOption> monitors
-            ? monitors.FirstOrDefault(x => x.DeviceName == settings.MonitorDeviceName)
-            : null;
+        var monitors = MonitorSelector.ItemsSource as IEnumerable<MonitorOption> ?? Array.Empty<MonitorOption>();
+        var primaryDeviceName = System.Windows.Forms.Screen.AllScreens.FirstOrDefault(screen => screen.Primary)?.DeviceName;
+        MonitorSelector.SelectedItem = monitors.FirstOrDefault(x => x.DeviceName == settings.MonitorDeviceName)
+            ?? monitors.FirstOrDefault(x => x.DeviceName == primaryDeviceName)
+            ?? monitors.FirstOrDefault();
         OffsetXBox.Text = settings.OffsetX.ToString();
         OffsetYBox.Text = settings.OffsetY.ToString();
         foreach (var button in PositionPresetGrid.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>())

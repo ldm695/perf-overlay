@@ -26,7 +26,11 @@ PresentMon is bundled in `tools\PresentMon.exe`, with its license and third-part
 
 ## Build and publish
 
-Current release: **1.1.6**.
+Current release: **1.1.9**.
+
+Version 1.1.8 reduces overlay control recreation and forced layout during timed refreshes. It updates text only when values change and repositions the window after its size changes.
+
+Version 1.1.9 keeps the display selector populated when the saved monitor name is empty or unavailable, falling back to the primary or first display.
 
 ```powershell
 dotnet restore PerfOverlay.sln

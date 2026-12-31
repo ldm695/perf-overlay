@@ -26,7 +26,11 @@ public partial class MainWindow : Window
     private readonly CaptureRecoveryModule _captureRecovery;
     private readonly HardwareMetricsService _hardware = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly List<GpuRowControls> _gpuRows = new();
+    private readonly List<double> _backgroundLuminances = new(20);
     private HardwareMetrics _hardwareSnapshot = new(null, null, Array.Empty<GpuAdapterMetrics>());
+    private IReadOnlyList<GpuAdapterMetrics>? _lastGpuSource;
+    private GpuAdapterMetrics[] _orderedGpuSnapshot = Array.Empty<GpuAdapterMetrics>();
     private int? _targetPid;
     private int? _ignoredOverlayPid;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
@@ -57,6 +61,12 @@ public partial class MainWindow : Window
         public int Right;
         public int Bottom;
     }
+
+    private sealed record GpuTextBlocks(TextBlock Label, TextBlock Utilization, TextBlock Vram);
+    private sealed record GpuRowControls(
+        GpuAdapterKind Kind,
+        GpuTextBlocks HorizontalText,
+        GpuTextBlocks VerticalText);
 
     private readonly bool _retryCaptureRepairOnLoad;
     private readonly bool _simulateElevationPrompt;
@@ -479,53 +489,86 @@ public partial class MainWindow : Window
 
     private void SetMetrics(FrameMetrics metrics, HardwareMetrics hardware)
     {
-        FpsText.Text = metrics.CurrentFps is double fps ? fps.ToString("0") : "N/A";
-        BaseFpsText.Text = metrics.BaseFps is double baseFps ? baseFps.ToString("0") : "N/A";
-        BaseFpsText.Visibility = !_settings.ShowBaseFps || metrics.BaseFps is null ? Visibility.Collapsed : Visibility.Visible;
-        LowText.Text = metrics.OnePercentLowFps is double low ? low.ToString("0") : "N/A";
-        CpuText.Text = hardware.CpuUtilizationPercent is double cpu ? $"{cpu:0}%" : "N/A";
-        MemoryText.Text = hardware.MemoryUtilizationPercent is double memory ? $"{memory:0}%" : "N/A";
-        LatencyText.Text = metrics.AverageLatencyMs is double latency ? $"{latency:0.0} MS" : "N/A";
-        VerticalFpsText.Text = FpsText.Text;
-        VerticalLowInlineText.Text = LowText.Text;
-        VerticalBaseFpsInlineText.Text = BaseFpsText.Text;
-        VerticalBaseFpsInlineText.Visibility = BaseFpsText.Visibility;
+        SetTextIfChanged(FpsText, metrics.CurrentFps is double fps ? fps.ToString("0") : "N/A");
+        SetTextIfChanged(BaseFpsText, metrics.BaseFps is double baseFps ? baseFps.ToString("0") : "N/A");
+        SetTextIfChanged(LowText, metrics.OnePercentLowFps is double low ? low.ToString("0") : "N/A");
+        SetTextIfChanged(CpuText, hardware.CpuUtilizationPercent is double cpu ? $"{cpu:0}%" : "N/A");
+        SetTextIfChanged(MemoryText, hardware.MemoryUtilizationPercent is double memory ? $"{memory:0}%" : "N/A");
+        SetTextIfChanged(LatencyText, metrics.AverageLatencyMs is double latency ? $"{latency:0.0} MS" : "N/A");
+        SetTextIfChanged(VerticalFpsText, FpsText.Text);
+        SetTextIfChanged(VerticalLowInlineText, LowText.Text);
+        SetTextIfChanged(VerticalBaseFpsInlineText, BaseFpsText.Text);
         UpdateGpuRows(hardware.Gpus);
-        VerticalCpuText.Text = CpuText.Text;
-        VerticalMemoryText.Text = MemoryText.Text;
-        VerticalLatencyText.Text = LatencyText.Text;
-        VerticalBaseFpsInlineText.Visibility = BaseFpsText.Visibility;
+        SetTextIfChanged(VerticalCpuText, CpuText.Text);
+        SetTextIfChanged(VerticalMemoryText, MemoryText.Text);
+        SetTextIfChanged(VerticalLatencyText, LatencyText.Text);
         ApplyMetricVisibility();
+    }
 
-        if (IsLoaded && IsVisible)
+    private void UpdateGpuRows(IReadOnlyList<GpuAdapterMetrics> gpus, bool forceRebuild = false)
+    {
+        gpus ??= Array.Empty<GpuAdapterMetrics>();
+        if (forceRebuild || !ReferenceEquals(gpus, _lastGpuSource))
         {
-            UpdateLayout();
-            ApplyPosition();
+            _lastGpuSource = gpus;
+            _orderedGpuSnapshot = gpus.OrderBy(gpu => gpu.Kind).ToArray();
+            if (Array.TrueForAll(_orderedGpuSnapshot, gpu => gpu.Kind != GpuAdapterKind.Integrated))
+            {
+                var withIntegrated = new GpuAdapterMetrics[_orderedGpuSnapshot.Length + 1];
+                withIntegrated[0] = new GpuAdapterMetrics(string.Empty, GpuAdapterKind.Integrated, null, null);
+                Array.Copy(_orderedGpuSnapshot, 0, withIntegrated, 1, _orderedGpuSnapshot.Length);
+                _orderedGpuSnapshot = withIntegrated;
+            }
+        }
+
+        var rebuildRows = forceRebuild || _gpuRows.Count != _orderedGpuSnapshot.Length;
+        if (!rebuildRows)
+        {
+            for (var i = 0; i < _gpuRows.Count; i++)
+            {
+                if (_gpuRows[i].Kind != _orderedGpuSnapshot[i].Kind)
+                {
+                    rebuildRows = true;
+                    break;
+                }
+            }
+        }
+
+        if (rebuildRows)
+            RebuildGpuRows();
+
+        for (var i = 0; i < _gpuRows.Count; i++)
+        {
+            var gpu = _orderedGpuSnapshot[i];
+            var row = _gpuRows[i];
+            var label = gpu.Kind switch { GpuAdapterKind.Integrated => "iGPU", GpuAdapterKind.External => "eGPU", _ => "dGPU" };
+            var utilization = gpu.UtilizationPercent is double usage ? $"{usage:0}%" : "N/A";
+            var vram = gpu.VramPercent is double memory ? $"{memory:0}%" : "N/A";
+            SetGpuText(row.HorizontalText, label, utilization, vram);
+            SetGpuText(row.VerticalText, label, utilization, vram);
         }
     }
 
-    private void UpdateGpuRows(IReadOnlyList<GpuAdapterMetrics> gpus)
+    private void RebuildGpuRows()
     {
         GpuMetricsPanel.Children.Clear();
         VerticalGpuMetricsPanel.Children.Clear();
-        var ordered = (gpus ?? Array.Empty<GpuAdapterMetrics>()).OrderBy(gpu => gpu.Kind).ToList();
-        if (ordered.All(gpu => gpu.Kind != GpuAdapterKind.Integrated))
-            ordered.Insert(0, new GpuAdapterMetrics(string.Empty, GpuAdapterKind.Integrated, null, null));
+        _gpuRows.Clear();
 
-        for (var i = 0; i < ordered.Count; i++)
+        for (var i = 0; i < _orderedGpuSnapshot.Length; i++)
         {
-            var gpu = ordered[i];
-            var type = gpu.Kind switch { GpuAdapterKind.Integrated => "iGPU", GpuAdapterKind.External => "eGPU", _ => "dGPU" };
-            var utilization = gpu.UtilizationPercent is double usage ? $"{usage:0}%" : "N/A";
-            var vram = gpu.VramPercent is double memory ? $"{memory:0}%" : "N/A";
-            if (i > 0)
-                GpuMetricsPanel.Children.Add(CreateGpuTextBlock(",", false, new Thickness(2, 0, 2, 0)));
-            GpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram));
-            VerticalGpuMetricsPanel.Children.Add(CreateGpuMetricRow(type, utilization, vram));
+            var horizontal = CreateGpuMetricRow(out var horizontalText);
+            var vertical = CreateGpuMetricRow(out var verticalText);
+            var separator = i > 0 ? CreateGpuTextBlock(",", false, new Thickness(2, 0, 2, 0)) : null;
+            if (separator is not null)
+                GpuMetricsPanel.Children.Add(separator);
+            GpuMetricsPanel.Children.Add(horizontal);
+            VerticalGpuMetricsPanel.Children.Add(vertical);
+            _gpuRows.Add(new GpuRowControls(_orderedGpuSnapshot[i].Kind, horizontalText, verticalText));
         }
     }
 
-    private StackPanel CreateGpuMetricRow(string label, string utilization, string memory)
+    private StackPanel CreateGpuMetricRow(out GpuTextBlocks textBlocks)
     {
         var labelsOnRight = _settings.Vertical && IsRightAlignedPreset();
         var row = new StackPanel
@@ -536,9 +579,10 @@ public partial class MainWindow : Window
                 ? System.Windows.HorizontalAlignment.Right
                 : System.Windows.HorizontalAlignment.Stretch
         };
-        var labelBlock = CreateGpuTextBlock(label, false, new Thickness(0, 0, 8, 0));
-        var utilizationBlock = CreateGpuTextBlock(utilization, true, new Thickness(0, 0, 8, 0));
-        var memoryBlock = CreateGpuTextBlock(memory, true);
+        var labelBlock = CreateGpuTextBlock(string.Empty, false);
+        var utilizationBlock = CreateGpuTextBlock(string.Empty, true);
+        var memoryBlock = CreateGpuTextBlock(string.Empty, true);
+        utilizationBlock.Margin = new Thickness(0, 0, 8, 0);
         labelBlock.Margin = labelsOnRight
             ? new Thickness(8, 0, 0, 0)
             : new Thickness(0, 0, 8, 0);
@@ -554,7 +598,21 @@ public partial class MainWindow : Window
             row.Children.Add(utilizationBlock);
             row.Children.Add(memoryBlock);
         }
+        textBlocks = new GpuTextBlocks(labelBlock, utilizationBlock, memoryBlock);
         return row;
+    }
+
+    private static void SetGpuText(GpuTextBlocks textBlocks, string label, string utilization, string vram)
+    {
+        SetTextIfChanged(textBlocks.Label, label);
+        SetTextIfChanged(textBlocks.Utilization, utilization);
+        SetTextIfChanged(textBlocks.Vram, vram);
+    }
+
+    private static void SetTextIfChanged(TextBlock textBlock, string text)
+    {
+        if (!string.Equals(textBlock.Text, text, StringComparison.Ordinal))
+            textBlock.Text = text;
     }
 
     private TextBlock CreateGpuTextBlock(string text, bool bold, Thickness? margin = null)
@@ -594,36 +652,47 @@ public partial class MainWindow : Window
         SetLabelPosition(VerticalCpuRow, VerticalCpuLabel, labelsOnRight);
         SetLabelPosition(VerticalMemoryRow, VerticalMemoryLabel, labelsOnRight);
         SetLabelPosition(VerticalLatencyRow, VerticalLatencyLabel, labelsOnRight);
+        UpdateGpuRows(_hardwareSnapshot.Gpus, forceRebuild: true);
     }
 
     private void ApplyMetricVisibility()
     {
         var showAnyFps = _settings.ShowFps || _settings.ShowBaseFps || _settings.ShowOnePercentLow;
-        FpsGroup.Visibility = showAnyFps ? Visibility.Visible : Visibility.Collapsed;
-        FpsText.Visibility = _settings.ShowFps ? Visibility.Visible : Visibility.Collapsed;
-        BaseFpsText.Visibility = _settings.ShowBaseFps && BaseFpsText.Text != "N/A" ? Visibility.Visible : Visibility.Collapsed;
-        LowText.Visibility = _settings.ShowOnePercentLow ? Visibility.Visible : Visibility.Collapsed;
-        VerticalFpsRow.Visibility = showAnyFps ? Visibility.Visible : Visibility.Collapsed;
-        VerticalFpsLabel.Visibility = _settings.ShowFps ? Visibility.Visible : Visibility.Collapsed;
-        VerticalFpsText.Visibility = _settings.ShowFps ? Visibility.Visible : Visibility.Collapsed;
-        VerticalBaseFpsInlineText.Visibility = _settings.ShowBaseFps && BaseFpsText.Text != "N/A" ? Visibility.Visible : Visibility.Collapsed;
-        VerticalLowInlineText.Visibility = _settings.ShowOnePercentLow ? Visibility.Visible : Visibility.Collapsed;
+        SetVisibilityIfChanged(FpsGroup, showAnyFps);
+        SetVisibilityIfChanged(FpsText, _settings.ShowFps);
+        var showBaseFps = _settings.ShowBaseFps && BaseFpsText.Text != "N/A";
+        SetVisibilityIfChanged(BaseFpsText, showBaseFps);
+        SetVisibilityIfChanged(LowText, _settings.ShowOnePercentLow);
+        SetVisibilityIfChanged(VerticalFpsRow, showAnyFps);
+        SetVisibilityIfChanged(VerticalFpsLabel, _settings.ShowFps);
+        SetVisibilityIfChanged(VerticalFpsText, _settings.ShowFps);
+        SetVisibilityIfChanged(VerticalBaseFpsInlineText, showBaseFps);
+        SetVisibilityIfChanged(VerticalLowInlineText, _settings.ShowOnePercentLow);
 
-        GpuMetricsPanel.Visibility = _settings.ShowGpu ? Visibility.Visible : Visibility.Collapsed;
-        VerticalGpuMetricsPanel.Visibility = _settings.ShowGpu ? Visibility.Visible : Visibility.Collapsed;
-        HorizontalCpuGroup.Visibility = _settings.ShowCpu ? Visibility.Visible : Visibility.Collapsed;
-        VerticalCpuRow.Visibility = _settings.ShowCpu ? Visibility.Visible : Visibility.Collapsed;
-        HorizontalMemoryGroup.Visibility = _settings.ShowMemory ? Visibility.Visible : Visibility.Collapsed;
-        VerticalMemoryRow.Visibility = _settings.ShowMemory ? Visibility.Visible : Visibility.Collapsed;
-        HorizontalLatencyGroup.Visibility = _settings.ShowLatency ? Visibility.Visible : Visibility.Collapsed;
-        VerticalLatencyRow.Visibility = _settings.ShowLatency ? Visibility.Visible : Visibility.Collapsed;
+        SetVisibilityIfChanged(GpuMetricsPanel, _settings.ShowGpu);
+        SetVisibilityIfChanged(VerticalGpuMetricsPanel, _settings.ShowGpu);
+        SetVisibilityIfChanged(HorizontalCpuGroup, _settings.ShowCpu);
+        SetVisibilityIfChanged(VerticalCpuRow, _settings.ShowCpu);
+        SetVisibilityIfChanged(HorizontalMemoryGroup, _settings.ShowMemory);
+        SetVisibilityIfChanged(VerticalMemoryRow, _settings.ShowMemory);
+        SetVisibilityIfChanged(HorizontalLatencyGroup, _settings.ShowLatency);
+        SetVisibilityIfChanged(VerticalLatencyRow, _settings.ShowLatency);
 
-        var groups = new[] { showAnyFps, _settings.ShowGpu, _settings.ShowCpu, _settings.ShowMemory, _settings.ShowLatency };
-        var separators = new[] { HorizontalFpsSeparator, HorizontalGpuSeparator, HorizontalCpuSeparator, HorizontalMemorySeparator };
-        for (var i = 0; i < separators.Length; i++)
-            separators[i].Visibility = groups[i] && groups.Skip(i + 1).Any(visible => visible)
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+        var showGpu = _settings.ShowGpu;
+        var showCpu = _settings.ShowCpu;
+        var showMemory = _settings.ShowMemory;
+        var showLatency = _settings.ShowLatency;
+        SetVisibilityIfChanged(HorizontalFpsSeparator, showAnyFps && (showGpu || showCpu || showMemory || showLatency));
+        SetVisibilityIfChanged(HorizontalGpuSeparator, showGpu && (showCpu || showMemory || showLatency));
+        SetVisibilityIfChanged(HorizontalCpuSeparator, showCpu && (showMemory || showLatency));
+        SetVisibilityIfChanged(HorizontalMemorySeparator, showMemory && showLatency);
+    }
+
+    private static void SetVisibilityIfChanged(UIElement element, bool isVisible)
+    {
+        var visibility = isVisible ? Visibility.Visible : Visibility.Collapsed;
+        if (element.Visibility != visibility)
+            element.Visibility = visibility;
     }
 
     private bool IsRightAlignedPreset() => _settings.PositionPreset.EndsWith("Right", StringComparison.Ordinal);
@@ -666,7 +735,7 @@ public partial class MainWindow : Window
         if (dc == IntPtr.Zero)
             return;
 
-        var luminances = new List<double>(20);
+        _backgroundLuminances.Clear();
         try
         {
             var width = ActualWidth;
@@ -674,15 +743,15 @@ public partial class MainWindow : Window
             for (var i = 1; i <= 7; i++)
             {
                 var x = width * i / 8;
-                AddBackgroundLuminance(dc, x, 2, luminances);
-                AddBackgroundLuminance(dc, x, height - 2, luminances);
+                AddBackgroundLuminance(dc, x, 2, _backgroundLuminances);
+                AddBackgroundLuminance(dc, x, height - 2, _backgroundLuminances);
             }
 
             for (var i = 1; i <= 3; i++)
             {
                 var y = height * i / 4;
-                AddBackgroundLuminance(dc, 2, y, luminances);
-                AddBackgroundLuminance(dc, width - 2, y, luminances);
+                AddBackgroundLuminance(dc, 2, y, _backgroundLuminances);
+                AddBackgroundLuminance(dc, width - 2, y, _backgroundLuminances);
             }
         }
         catch (InvalidOperationException)
@@ -694,14 +763,14 @@ public partial class MainWindow : Window
             ReleaseDC(IntPtr.Zero, dc);
         }
 
-        if (luminances.Count == 0)
+        if (_backgroundLuminances.Count == 0)
             return;
 
-        luminances.Sort();
-        var middle = luminances.Count / 2;
-        var medianLuminance = luminances.Count % 2 == 0
-            ? (luminances[middle - 1] + luminances[middle]) / 2
-            : luminances[middle];
+        _backgroundLuminances.Sort();
+        var middle = _backgroundLuminances.Count / 2;
+        var medianLuminance = _backgroundLuminances.Count % 2 == 0
+            ? (_backgroundLuminances[middle - 1] + _backgroundLuminances[middle]) / 2
+            : _backgroundLuminances[middle];
 
         var useWhite = _autoTextUsesWhite switch
         {
