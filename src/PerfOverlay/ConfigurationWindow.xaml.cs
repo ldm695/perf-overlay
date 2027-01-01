@@ -16,7 +16,6 @@ public partial class ConfigurationWindow : Window
 {
     private readonly IReadOnlyList<GpuAdapterMetrics>? _gpus;
     private readonly bool _isAuxiliary;
-    private readonly AuxiliaryPage? _auxiliaryPage;
     private ConfigurationWindow? _activeAuxiliaryWindow;
     public event Action<OverlaySettings>? SettingsApplied;
     public event Action<OverlaySettings>? AuxiliarySettingsSaved;
@@ -56,7 +55,6 @@ public partial class ConfigurationWindow : Window
         MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 24);
         _gpus = gpus;
         _isAuxiliary = auxiliaryPage.HasValue;
-        _auxiliaryPage = auxiliaryPage;
         var monitors = System.Windows.Forms.Screen.AllScreens
             .Select(screen => new MonitorOption(
                 screen.DeviceName,
@@ -261,30 +259,7 @@ public partial class ConfigurationWindow : Window
             return;
         }
 
-        var textColorMode = TextColorSelector.SelectedItem is ComboBoxItem colorItem &&
-            Enum.TryParse<OverlayTextColorMode>(colorItem.Tag as string, true, out var parsedColorMode)
-                ? parsedColorMode
-                : OverlayTextColorMode.Auto;
-
-        var settings = new OverlaySettings
-        {
-            MonitorDeviceName = monitor.DeviceName,
-            OffsetX = x,
-            OffsetY = y,
-            PositionPreset = PositionPresetGrid.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()
-                .FirstOrDefault(button => button.IsChecked == true)?.Tag as string ?? "TopCenter",
-            Vertical = LayoutSelector.SelectedIndex == 1,
-            TextColorMode = textColorMode,
-            ConfigurationHotKey = ConfigurationHotKeyBox.Text,
-            OverlayHotKey = OverlayHotKeyBox.Text,
-            ShowFps = ShowFpsToggle.IsChecked == true,
-            ShowBaseFps = ShowBaseFpsToggle.IsChecked == true,
-            ShowOnePercentLow = ShowLowToggle.IsChecked == true,
-            ShowGpu = ShowGpuToggle.IsChecked == true,
-            ShowCpu = ShowCpuToggle.IsChecked == true,
-            ShowMemory = ShowMemoryToggle.IsChecked == true,
-            ShowLatency = ShowLatencyToggle.IsChecked == true
-        };
+        var settings = CollectSettings();
 
         if (_isAuxiliary)
         {

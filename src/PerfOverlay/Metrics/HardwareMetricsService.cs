@@ -85,46 +85,6 @@ public sealed class HardwareMetricsService : IDisposable
         return result;
     }
 
-    private static double? ReadGpuUtilization()
-    {
-        try
-        {
-            using var searcher = new ManagementObjectSearcher(
-                @"root\CIMV2",
-                "SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
-            using var results = searcher.Get();
-            var engineTotals = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (ManagementObject item in results)
-            {
-                using (item)
-                {
-                    var name = item["Name"] as string;
-                    if (name is null)
-                        continue;
-
-                    var match = EngineInstancePattern.Match(name);
-                    if (!match.Success || !double.TryParse(item["UtilizationPercentage"]?.ToString(), out var value) ||
-                        !double.IsFinite(value) || value <= 0)
-                        continue;
-
-                    var engineKey = $"{match.Groups["adapter"].Value}_{match.Groups["engine"].Value}";
-                    engineTotals[engineKey] = engineTotals.GetValueOrDefault(engineKey) + value;
-                }
-            }
-
-            return engineTotals.Count == 0 ? 0 : Math.Clamp(engineTotals.Values.Max(), 0, 100);
-        }
-        catch (ManagementException)
-        {
-            return null;
-        }
-        catch (COMException)
-        {
-            return null;
-        }
-    }
-
     private static IReadOnlyList<GpuAdapterMetrics> ReadGpuAdapters()
     {
         try

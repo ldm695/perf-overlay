@@ -182,8 +182,7 @@ public sealed class CaptureRecoveryModule : IDisposable
                 PresentMonCaptureService.WriteDiagnostic(
                     $"Health recovery could not stop orphaned ETW session(s): {string.Join(", ", cleanup.UnstoppedSessions)}; " +
                     (cleanup.RequiresElevation ? "administrator permission is required." : "see the preceding cleanup errors."));
-                if (cleanup.UnstoppedSessions.Count > 0)
-                    StartupCleanupRequiresElevation?.Invoke(cleanup.UnstoppedSessions);
+                StartupCleanupRequiresElevation?.Invoke(cleanup.UnstoppedSessions);
 
                 lock (_restarts)
                     _nextRestartAllowedAt = DateTimeOffset.UtcNow.AddSeconds(30);

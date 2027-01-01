@@ -13,3 +13,4 @@ tmp/
 
 # 生成的发布压缩包；发布目录由上面的规则忽略
 /artifacts/PerfOverlay-win-x64.zip
+/artifacts/PerfOverlay-*-win-x64.zip

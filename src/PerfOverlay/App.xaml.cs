@@ -46,8 +46,7 @@ public partial class App : System.Windows.Application
                 using var parent = Process.GetProcessById(parentPid);
                 parent.WaitForExit(30000);
             }
-            catch (ArgumentException) { }
-            catch (InvalidOperationException) { }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { }
         }
 
         _instanceMutex = new Mutex(true, MutexName, out _ownsInstanceMutex);

@@ -32,7 +32,6 @@ public partial class MainWindow : Window
     private IReadOnlyList<GpuAdapterMetrics>? _lastGpuSource;
     private GpuAdapterMetrics[] _orderedGpuSnapshot = Array.Empty<GpuAdapterMetrics>();
     private int? _targetPid;
-    private int? _ignoredOverlayPid;
     private System.Windows.Forms.NotifyIcon? _trayIcon;
     private System.Windows.Forms.ContextMenuStrip? _trayContextMenu;
     private System.Drawing.Icon? _trayIconImage;
@@ -391,31 +390,22 @@ public partial class MainWindow : Window
         var pid = (int)foregroundPid;
         if (pid > 0 && pid != Environment.ProcessId && IsNvidiaOverlayProcess(pid))
         {
-            _ignoredOverlayPid = pid;
             if (_targetPid is int targetPid && !IsCaptureTargetAlive(targetPid))
                 StopTargetCapture();
         }
         else if (pid <= 0 || pid == Environment.ProcessId)
         {
-            _ignoredOverlayPid = null;
             if (_targetPid is not null) StopTargetCapture();
         }
         else if (_targetPid != pid)
         {
-            _ignoredOverlayPid = null;
             try
             {
                 using var process = Process.GetProcessById(pid);
                 if (!process.HasExited && process.MainWindowHandle != IntPtr.Zero) StartTargetCapture(pid);
             }
-            catch (ArgumentException) { }
-            catch (InvalidOperationException) { }
-            catch (System.ComponentModel.Win32Exception) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        else
-        {
-            _ignoredOverlayPid = null;
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
+                                       System.ComponentModel.Win32Exception or UnauthorizedAccessException) { }
         }
 
         SetMetrics(_statistics.GetSnapshot(), _hardwareSnapshot);
@@ -444,19 +434,8 @@ public partial class MainWindow : Window
             using var process = Process.GetProcessById(processId);
             return string.Equals(process.ProcessName, "NVIDIA Overlay", StringComparison.OrdinalIgnoreCase);
         }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
+                                   System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             return false;
         }
@@ -469,19 +448,8 @@ public partial class MainWindow : Window
             using var process = Process.GetProcessById(processId);
             return !process.HasExited;
         }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            return false;
-        }
-        catch (UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or
+                                   System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             return false;
         }
