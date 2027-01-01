@@ -1,5 +1,7 @@
 # PerfOverlay
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 PerfOverlay is a Windows performance overlay that follows the foreground application. It runs as a transparent, click-through overlay and does not use NVIDIA APIs.
 
 ## Run

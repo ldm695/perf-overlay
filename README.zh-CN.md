@@ -1,5 +1,7 @@
 # PerfOverlay
 
+[English](README.md) | [简体中文](README.zh-CN.md)
+
 PerfOverlay 是一款适用于 Windows 的性能悬浮窗，会自动监视当前前台应用。悬浮窗透明且可点击穿透，不依赖 NVIDIA API。
 
 ## 运行
