@@ -2,8 +2,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using System.Runtime.InteropServices;
 using System.Management;
+using System.Diagnostics;
 using PerfOverlay.Metrics;
 using PerfOverlay.Interop;
 using System.Windows.Media;
@@ -14,9 +16,23 @@ public sealed record MonitorOption(string DeviceName, string DisplayName);
 
 public partial class ConfigurationWindow : Window
 {
+    private const uint SwpNoSize = 0x0001;
+    private const uint SwpNoZOrder = 0x0004;
+    private const uint SwpNoActivate = 0x0010;
     private readonly IReadOnlyList<GpuAdapterMetrics>? _gpus;
     private readonly bool _isAuxiliary;
     private ConfigurationWindow? _activeAuxiliaryWindow;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRect { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     public event Action<OverlaySettings>? SettingsApplied;
     public event Action<OverlaySettings>? AuxiliarySettingsSaved;
     public event Action? ExitRequested;
@@ -72,7 +88,7 @@ public partial class ConfigurationWindow : Window
             Width = 480;
             Height = double.NaN;
             MinHeight = page == AuxiliaryPage.Hotkeys ? 320 : 420;
-            WindowStartupLocation = WindowStartupLocation.Manual;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
             WindowHeaderTitle.Text = page == AuxiliaryPage.Hotkeys ? "SHORTCUT SETTINGS" : "OVERLAY DATA";
             FooterLeftButton.Visibility = Visibility.Collapsed;
             System.Windows.Controls.Grid.SetColumn(FooterApplyButton, 0);
@@ -199,39 +215,53 @@ public partial class ConfigurationWindow : Window
             Activate();
         };
 
-        var centerOnScreen = PointToScreen(new System.Windows.Point(ActualWidth / 2, ActualHeight / 2));
-        var workArea = System.Windows.Forms.Screen.FromPoint(
-            new System.Drawing.Point((int)Math.Round(centerOnScreen.X), (int)Math.Round(centerOnScreen.Y))).WorkingArea;
-        var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
-        var scaleX = dpi.DpiScaleX;
-        var scaleY = dpi.DpiScaleY;
-        var childWidthPx = child.Width * scaleX;
-        var childHeightPx = child.Height * scaleY;
-        var leftOfMainPx = centerOnScreen.X - (ActualWidth / 2 + child.Width + 8) * scaleX;
-        var rightOfMainPx = centerOnScreen.X + (ActualWidth / 2 + 8) * scaleX;
-        var openOnRight = rightOfMainPx + childWidthPx <= workArea.Right || leftOfMainPx < workArea.Left;
-        var finalLeftPx = openOnRight
-            ? Math.Min(rightOfMainPx, workArea.Right - childWidthPx)
-            : Math.Max(leftOfMainPx, workArea.Left);
-        var finalTopPx = Math.Clamp(centerOnScreen.Y - ActualHeight * scaleY / 2,
-            workArea.Top, Math.Max(workArea.Top, workArea.Bottom - childHeightPx));
-        var centerLeftDip = Left + ActualWidth / 2;
-        var centerTopDip = Top + ActualHeight / 2;
-        var finalLeft = centerLeftDip + (finalLeftPx - centerOnScreen.X) / scaleX;
-        var finalTop = centerTopDip + (finalTopPx - centerOnScreen.Y) / scaleY;
-        var startLeft = openOnRight ? finalLeft + 24 : finalLeft - 24;
-        child.Left = startLeft;
-        child.Top = finalTop;
         child.Opacity = 0;
         child.Show();
-        child.BeginAnimation(LeftProperty, new DoubleAnimation(startLeft, finalLeft, TimeSpan.FromMilliseconds(180))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        });
+        PositionAuxiliaryWindow(child);
         child.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)));
         IsEnabled = false;
         if (message is not null)
             child.ShowHotKeyError(message);
+    }
+
+    private void PositionAuxiliaryWindow(ConfigurationWindow child)
+    {
+        var ownerHandle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+        var childHandle = new System.Windows.Interop.WindowInteropHelper(child).Handle;
+        if (!GetWindowRect(ownerHandle, out var ownerRect) || !GetWindowRect(childHandle, out var childRect))
+            return;
+
+        var workArea = System.Windows.Forms.Screen.FromHandle(ownerHandle).WorkingArea;
+        var childWidth = childRect.Right - childRect.Left;
+        var childHeight = childRect.Bottom - childRect.Top;
+        var leftOfOwner = ownerRect.Left - childWidth - 8;
+        var rightOfOwner = ownerRect.Right + 8;
+        var openOnRight = rightOfOwner + childWidth <= workArea.Right || leftOfOwner < workArea.Left;
+        var finalLeft = openOnRight
+            ? Math.Min(rightOfOwner, workArea.Right - childWidth)
+            : Math.Max(leftOfOwner, workArea.Left);
+        var ownerHeight = ownerRect.Bottom - ownerRect.Top;
+        var finalTop = Math.Clamp(ownerRect.Top + (ownerHeight - childHeight) / 2,
+            workArea.Top, Math.Max(workArea.Top, workArea.Bottom - childHeight));
+        var offset = (int)Math.Round(24 * System.Windows.Media.VisualTreeHelper.GetDpi(child).DpiScaleX);
+        var startLeft = openOnRight ? finalLeft + offset : finalLeft - offset;
+        SetWindowPos(childHandle, IntPtr.Zero, startLeft, finalTop, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+
+        var started = Stopwatch.GetTimestamp();
+        var timer = new DispatcherTimer(DispatcherPriority.Render, child.Dispatcher)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        timer.Tick += (_, _) =>
+        {
+            var progress = Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds / 180, 0, 1);
+            var eased = 1 - Math.Pow(1 - progress, 3);
+            var x = (int)Math.Round(startLeft + (finalLeft - startLeft) * eased);
+            SetWindowPos(childHandle, IntPtr.Zero, x, finalTop, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+            if (progress >= 1 || !child.IsVisible)
+                timer.Stop();
+        };
+        timer.Start();
     }
 
     private void RepairCapture_Click(object sender, RoutedEventArgs e)
